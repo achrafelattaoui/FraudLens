@@ -1,6 +1,6 @@
 # FraudLens : Plateforme Décisionnelle Big Data pour la Détection de Fraude Financière
 
-FraudLens est une plateforme Big Data de bout en bout conçue pour ingérer, contrôler, scorer et auditer en continu des flux de transactions financières. Elle implémente une **architecture Lambda** adossée à un **Lakehouse Delta Lake** (Bronze, Silver, Gold).
+FraudLens est une plateforme Big Data de bout en bout conçue pour ingérer, contrôler, scorer et auditer en continu des flux de transactions financières (données synthétiques **PaySim** : E. A. Lopez-Rojas, A. Elmir et S. Axelsson, 2016, *« PaySim: A financial mobile money simulator for fraud detection »*, licence **CC BY-SA 4.0**). Elle implémente une **architecture Lambda** adossée à un **Lakehouse Delta Lake** (Bronze, Silver, Gold).
 
 ---
 
@@ -244,19 +244,27 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
 
 * **Scénario complet de démonstration (`scripts/demo.ps1`)** :
   ```powershell
-  .\scripts\demo.ps1
+  .\scripts\demo.ps1           # démo standard (500 tx à 20 msg/s)
+  .\scripts\demo.ps1 -Rapide   # démo rapide < 2 min (200 tx, sans redémarrer les services sains)
   ```
-  1. Remet à zéro la démonstration (`python -m scripts.reset_demo --confirm` avec `ENVIRONMENT=dev` : PostgreSQL, mart applicatif Delta et CDC brut, sans toucher aux tables de transactions).
-  2. Démarre les micro-services nécessaires sans `-v` (`base`, `cdc`, `bi`, `app`, `streaming`).
-  3. Enregistre le connecteur Debezium (`src.streaming.cdc_setup`) et rejoue par défaut `500` transactions de test à `20 msg/s` (`step >= 551`).
-  4. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8000/docs`, Grafana, Airflow) et la liste des comptes à créer en saisie masquée (`python -m src.api.create_admin` puis analystes via l'interface Admin).
+  1. Vérifie les ressources au démarrage (affiche la RAM libre et **refuse de démarrer** si l'espace libre sur `C:` est inférieur à `8 Go`), sans jamais lancer `--build` ni `-v`.
+  2. Remet à zéro la démonstration (`python -m scripts.reset_demo --confirm` avec `ENVIRONMENT=dev` : PostgreSQL, mart applicatif Delta et CDC brut, sans toucher aux tables de transactions — y compris en mode `-Rapide`).
+  3. Démarre ou vérifie les micro-services nécessaires sans `-v` (`base`, `cdc`, `bi`, `app`, `streaming` ; `--no-recreate` en `-Rapide`).
+  4. Enregistre le connecteur Debezium (`src.streaming.cdc_setup`) et rejoue `500` transactions de test à `20 msg/s` (`200` en `-Rapide`, `step >= 551`).
+  5. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8000/docs`, Grafana, Airflow) et la liste des comptes à créer en saisie masquée (`python -m src.api.create_admin` puis analystes via l'interface Admin).
+
+> **Gestion des fichiers temporaires Spark** : [spark_session.py](file:///C:/Users/USER/Downloads/RedFlag/src/streaming/spark_session.py) dirige `spark.local.dir` vers `.spark_tmp/` (ignoré par Git), supprime le répertoire de session à l'arrêt normal (`atexit`) et purge au démarrage les dossiers plus vieux d'un jour après un arrêt brutal.
 
 ---
 
-## 🔍 Synthèse des Contrôles et Règles MLOps
+## 🔍 Synthèse des Contrôles, Résultats et Limites
 
 1. **Règle d'or de l'évaluation** : Le seuil de décision est sélectionné **uniquement sur le jeu de validation** (au meilleur rappel sous contrainte de précision $\ge 90\%$), puis appliqué une seule fois sur le jeu de test.
 2. **Coût financier métier** :
    $$\text{Coût} = \sum_{\text{Fraudes manquées (FN)}} \text{Montant} + (fp\_cost \times \text{Nombre de faux positifs (FP)})$$
 3. **Model Registry** : La sélection automatique (`python -m src.models.select_production`) promeut l'unique meilleur modèle supervisé (`13` variables, `xgboost v3`) sous l'alias **`production`** de `fraudlens-detector` avec journal immuable `model_decisions` (aucun choix manuel dans l'API ni l'interface).
 4. **Immuabilité & RGPD (`alert_events`, `ERASURE_HMAC_KEY`)** : Un déclencheur PostgreSQL interdit `UPDATE` et `DELETE` sur `alert_events` (qui ne stocke aucun commentaire libre : ceux-ci restent dans `alerts` / `escalations`, effaçables via `src/governance/erase.py` avec empreinte HMAC-SHA256 dédiée `ERASURE_HMAC_KEY`). Cette protection empêche les altérations applicatives, **mais ne protège pas contre le propriétaire de la base** (qui dispose des droits DDL/TRUNCATE, comme pour `scripts/reset_demo.py` en environnement `dev`).
+5. **Résultats et limites assumées** :
+   - **Synthèse chiffrée complète & liste « À NE PAS affirmer »** : voir [docs/resultats.md](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md).
+   - **Limites principales** : PaySim est un simulateur (`8 213` fraudes au total dont `117` en test sur l'échantillon `318 131` lignes, d'où des intervalles de confiance larges en ablation `A1`) ; les étiquettes tardives en batch sont simulées ; sur le jeu complet `13` variables, la signature des soldes rend une règle métier simple (`TRANSFER`/`CASH_OUT` et `amount == oldbalanceOrg`) déjà très proche des modèles complexes (`95,73 %` de rappel contre `98,29 %`) ; Apache Superset et OpenMetadata ne sont pas déployés en conteneur sur cette machine (remplacés par la page BI intégrée + Grafana et le catalogue léger) ; l'exécution complète `6 362 620` lignes s'est arrêtée en Silver hybride au timeout de `900,0 s` (`lakehouse_full/`) sans évaluation ML à `6,36 M`.
+   - **Documents de clôture** : [docs/resultats.md](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md), [docs/rapport_plan.md](file:///C:/Users/USER/Downloads/RedFlag/docs/rapport_plan.md), [docs/soutenance_plan.md](file:///C:/Users/USER/Downloads/RedFlag/docs/soutenance_plan.md), [docs/contribution.md](file:///C:/Users/USER/Downloads/RedFlag/docs/contribution.md), [docs/questions_jury.md](file:///C:/Users/USER/Downloads/RedFlag/docs/questions_jury.md), [docs/conformite_cahier.md](file:///C:/Users/USER/Downloads/RedFlag/docs/conformite_cahier.md).

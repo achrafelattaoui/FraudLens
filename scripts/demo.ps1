@@ -1,10 +1,10 @@
-﻿<#
+<#
 .SYNOPSIS
     Script unifié de démonstration FraudLens :
-    1. Remet à zéro la démonstration (reset_demo --confirm, ENVIRONMENT=dev).
-    2. Démarre les micro-services Docker nécessaires sans -v (base, cdc, bi, app, streaming).
-    3. Vérifie le connecteur Debezium, attend le démarrage du scoring, et rejoue 500 transactions à 20 msg/s.
-    4. Attend la création des alertes dans PostgreSQL, mesure la durée totale et affiche les accès.
+    - Vérifie >= 8 Go libres sur C: et affiche la mémoire RAM disponible (refus sinon).
+    - Aucun --build : utilise uniquement les images existantes sans -v.
+    - Supporte -Rapide (200 transactions, sans redémarrage inutile des services déjà sains, tout en
+      exécutant TOUJOURS reset_demo pour éviter tout mart périmé).
 #>
 
 param(
@@ -13,7 +13,8 @@ param(
     [int]$ReplayRate = 20,
     [int]$MinStep = 551,
     [int]$WaitScoringTimeoutSec = 60,
-    [int]$WaitAlertsTimeoutSec = 90
+    [int]$WaitAlertsTimeoutSec = 90,
+    [switch]$Rapide
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +27,25 @@ Push-Location $ProjectRoot
 try {
     $env:ENVIRONMENT = "dev"
 
+    # 0. Garde-fou disque (>= 8 Go libres sur C:) et affichage mémoire libre
+    $driveC = [System.IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "C:\" }
+    $freeDiskGo = [math]::Round($driveC.AvailableFreeSpace / 1e9, 2)
+    $freeDiskGiB = [math]::Round($driveC.AvailableFreeSpace / 1GB, 2)
+    $freeRamStr = "indisponible"
+    try {
+        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction SilentlyContinue
+        $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        $freeRamStr = ("{0:N2} Go / {1:N2} Go" -f ($ci.AvailablePhysicalMemory / 1e9), ($ci.TotalPhysicalMemory / 1e9))
+    } catch { }
+    Write-Host ("Ressources au démarrage : C: libre = {0:N2} Go ({1:N2} GiB) | RAM libre = {2}" -f $freeDiskGo, $freeDiskGiB, $freeRamStr) -ForegroundColor White
+    if ($freeDiskGo -lt 8.0) {
+        throw ("REFUS DE DÉMARRAGE : espace libre insuffisant sur C: ({0:N2} Go < 8,00 Go requis)." -f $freeDiskGo)
+    }
+
+    if ($Rapide -and -not $PSBoundParameters.ContainsKey("ReplayLimit")) {
+        $ReplayLimit = 200
+    }
+
     if (-not $InputFile) {
         if (Test-Path "data/raw/paysim_sample.csv") {
             $InputFile = "data/raw/paysim_sample.csv"
@@ -34,19 +54,29 @@ try {
         }
     }
 
-    Write-Host "1/5 Arrêt des jobs streaming et remise à zéro de la démonstration (PostgreSQL, mart applicatif, CDC brut)..." -ForegroundColor Cyan
+    Write-Host "1/5 Arrêt du consommateur CDC et remise à zéro obligatoire (reset_demo --confirm)..." -ForegroundColor Cyan
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    docker compose stop scoring cdc-job 2>&1 | Out-Null
+    if ($Rapide) {
+        # En mode -Rapide, on garde scoring et les services déjà sains actifs ; seul cdc-job est arrêté pendant reset_demo.
+        docker compose stop cdc-job 2>&1 | Out-Null
+    } else {
+        docker compose stop scoring cdc-job 2>&1 | Out-Null
+    }
     $ErrorActionPreference = $prevEap
+
     & $PythonBin -m scripts.reset_demo --confirm
     if ($LASTEXITCODE -ne 0) { throw "Échec reset_demo (code $LASTEXITCODE)." }
 
-    Write-Host "2/5 Démarrage des micro-services Docker nécessaires sans -v..." -ForegroundColor Cyan
+    Write-Host "2/5 Démarrage / vérification des micro-services Docker nécessaires (sans -v ni --build)..." -ForegroundColor Cyan
     $composeStartIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    docker compose --profile base --profile cdc --profile bi --profile app --profile streaming up -d
+    if ($Rapide) {
+        docker compose --profile base --profile cdc --profile bi --profile app --profile streaming up -d --no-recreate
+    } else {
+        docker compose --profile base --profile cdc --profile bi --profile app --profile streaming up -d
+    }
     $dcExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     if ($dcExit -ne 0) { throw "Échec démarrage Docker Compose (code $dcExit)." }
@@ -60,7 +90,11 @@ try {
     while ((Get-Date) -lt $scoreDeadline) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
-        $logs = (docker logs fraudlens-scoring --since $composeStartIso --tail 200 2>&1 | Out-String)
+        if ($Rapide) {
+            $logs = (docker logs fraudlens-scoring --tail 200 2>&1 | Out-String)
+        } else {
+            $logs = (docker logs fraudlens-scoring --since $composeStartIso --tail 200 2>&1 | Out-String)
+        }
         $ErrorActionPreference = $prevEap
         if ($logs -match "Démarrage du streaming de scoring|Python Server ready to receive messages") {
             $scoringReady = $true

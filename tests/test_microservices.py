@@ -50,3 +50,34 @@ def test_dev_and_demo_scripts_support_microservice_profiles():
     assert "--confirm" in demo_text
     assert "src.ingestion.producer" in demo_text
     assert "create_admin" in demo_text
+    assert "-Rapide" in demo_text or "[switch]$Rapide" in demo_text
+    assert "--no-recreate" in demo_text
+    assert not re.search(r"docker\s+compose\b[^\n]*--build", demo_text)
+    assert "8.0" in demo_text and "AvailableFreeSpace" in demo_text
+    assert "AvailablePhysicalMemory" in demo_text
+
+
+def test_spark_local_dir_uses_repo_tmp_and_cleans_old_entries(tmp_path: Path, monkeypatch):
+    """Vérifie que spark.local.dir cible .spark_tmp/ et purge les dossiers > 1 jour au démarrage."""
+    import os
+    import time
+    from src.streaming import spark_session
+
+    monkeypatch.delenv("SPARK_LOCAL_DIR", raising=False)
+    resolved = spark_session._resolve_spark_local_base()
+    assert resolved.name == ".spark_tmp"
+    assert resolved.exists()
+
+    old_dir = tmp_path / "run_old"
+    fresh_dir = tmp_path / "run_fresh"
+    old_dir.mkdir()
+    fresh_dir.mkdir()
+    (old_dir / "blockmgr.tmp").write_text("stale", encoding="utf-8")
+    (fresh_dir / "blockmgr.tmp").write_text("active", encoding="utf-8")
+
+    past = time.time() - 90000
+    os.utime(old_dir, (past, past))
+    removed = spark_session.cleanup_old_spark_tmp(tmp_path, max_age_seconds=86400)
+    assert removed == 1
+    assert not old_dir.exists()
+    assert fresh_dir.exists()
