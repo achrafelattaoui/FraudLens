@@ -1,0 +1,153 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT recorded_at AS time, throughput_tps AS \"Débit (tx/s)\", rows_scored AS \"Lignes par lot\" FROM pipeline_metrics WHERE $__timeFilter(recorded_at) ORDER BY recorded_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Débit voie rapide (tx/s) et lignes scorées",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT recorded_at AS time, alert_latency_median_ms AS \"Latence alerte médiane (ms)\", alert_latency_p95_ms AS \"Latence alerte p95 (ms)\", spark_ms AS \"Spark (ms)\", pg_ms AS \"PostgreSQL (ms)\", delta_ms AS \"Delta (ms)\" FROM pipeline_metrics WHERE $__timeFilter(recorded_at) ORDER BY recorded_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Latence jusqu'à l'alerte et durées par étape (ms)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "id": 3,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT recorded_at AS time, kafka_lag AS \"Retard Kafka (messages)\" FROM pipeline_metrics WHERE $__timeFilter(recorded_at) ORDER BY recorded_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Taille de la file Kafka (retard)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 8 },
+      "id": 4,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT decision, status, COUNT(*) AS nb_alertes, ROUND(COALESCE(SUM(amount), 0)::numeric, 2) AS montant_expose_unites_monetaires FROM alerts GROUP BY decision, status ORDER BY nb_alertes DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Alertes par décision et statut (unités monétaires)",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "id": 5,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT run_id, step_name, status, row_count, started_at, finished_at FROM batch_runs ORDER BY started_at DESC LIMIT 25;",
+          "refId": "A"
+        }
+      ],
+      "title": "État du DAG Airflow et des exécutions batch",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "id": 6,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT report_id, window_label, ROUND(drifted_share::numeric, 4) AS part_variables_derivees, dataset_drift, score_drift_detected, ROUND(COALESCE(score_drift_value, 0)::numeric, 4) AS derive_score, created_at FROM drift_reports ORDER BY created_at DESC LIMIT 15;",
+          "refId": "A"
+        }
+      ],
+      "title": "Dérive du modèle (Evidently)",
+      "type": "table"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["fraudlens", "monitoring", "streaming"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "utc",
+  "title": "FraudLens - Supervision Pipeline et Modele",
+  "uid": "fraudlens-pipeline-v1",
+  "version": 1
+}

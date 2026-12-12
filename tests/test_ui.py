@@ -1,0 +1,384 @@
+"""Tests unitaires et de sécurité de l'interface Streamlit FraudLens (src/ui/)."""
+
+import pytest
+
+from src.ui.client import (
+    BANC_ESSAI_SCENARIOS,
+    ApiPermissionDeniedError,
+    ApiSessionExpiredError,
+    allowed_page_keys_for_role,
+    api_request,
+    ensure_admin_role,
+)
+
+
+def test_role_navigation_excludes_admin_pages_for_analyst():
+    """Un analyste ne voit aucune page d'administration dans sa navigation."""
+    analyst_pages = allowed_page_keys_for_role("analyst")
+    assert not any(p.startswith("admin_") for p in analyst_pages)
+    assert analyst_pages == [
+        "analyst_alerts",
+        "analyst_escalations",
+        "analyst_stats",
+        "analyst_history",
+        "account",
+    ]
+
+    admin_pages = allowed_page_keys_for_role("admin")
+    assert "admin_escalations" in admin_pages
+    assert "admin_users" in admin_pages
+    assert "admin_try" in admin_pages
+    assert "admin_catalog" in admin_pages
+    assert "admin_governance" in admin_pages
+    assert "admin_system" in admin_pages
+
+
+def test_ensure_admin_role_blocks_forced_analyst_access():
+    """Un analyste qui force l'ouverture d'une page admin est bloqué."""
+    ok, msg = ensure_admin_role({"login": "alice", "role": "analyst"})
+    assert ok is False
+    assert "administrateur" in msg.lower()
+
+    ok_none, _ = ensure_admin_role(None)
+    assert ok_none is False
+
+    ok_admin, _ = ensure_admin_role({"login": "root", "role": "admin"})
+    assert ok_admin is True
+
+
+def test_banc_essai_has_six_editable_scenarios():
+    """Vérifie les 6 scénarios prédéfinis du banc d'essai."""
+    assert len(BANC_ESSAI_SCENARIOS) == 6
+    for name, sc in BANC_ESSAI_SCENARIOS.items():
+        assert {"step", "type", "amount", "oldbalanceOrg", "newbalanceOrig", "oldbalanceDest", "newbalanceDest"}.issubset(sc.keys())
+
+
+def test_api_request_raises_on_401_and_403(monkeypatch):
+    """Vérifie l'expiration de session (401) et le refus (403) côté client UI."""
+    class _FakeResp:
+        def __init__(self, status_code, detail):
+            self.status_code = status_code
+            self._detail = detail
+            self.content = b"{}"
+
+        def json(self):
+            return {"detail": self._detail}
+
+    monkeypatch.setattr("requests.request", lambda **kwargs: _FakeResp(401, "Jeton expiré"))
+    with pytest.raises(ApiSessionExpiredError):
+        api_request("GET", "/alerts", token="tok", base_url="http://127.0.0.1:8000")
+
+    monkeypatch.setattr("requests.request", lambda **kwargs: _FakeResp(403, "Admin requis"))
+    with pytest.raises(ApiPermissionDeniedError):
+        api_request("GET", "/admin/users", token="tok", base_url="http://127.0.0.1:8000")
+
+
+def test_streamlit_apptest_flows(monkeypatch):
+    """Tests d'interface sans navigateur via streamlit.testing.v1.AppTest."""
+    from streamlit.testing.v1 import AppTest
+
+    # 1. Connexion échouée -> message générique
+    def _mock_fail_login(method, path, **kwargs):
+        raise Exception("Identifiant ou mot de passe invalide.")
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_fail_login)
+    at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
+    at.text_input[0].set_value("unknown").run()
+    at.text_input[1].set_value("wrongpass1234").run()
+    at.button[0].click().run()
+    assert any("Identifiant ou mot de passe invalide." in e.value for e in at.error)
+
+    # 2. Changement de mot de passe obligatoire
+    at_pw = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at_pw.session_state["auth_token"] = "tok_pw"
+    at_pw.session_state["auth_user"] = {
+        "analyst_id": 2,
+        "login": "analyst1",
+        "role": "analyst",
+        "must_change_password": True,
+    }
+    at_pw.run()
+    assert any("Changement de mot de passe obligatoire" in t.value for t in at_pw.title)
+
+    # 3. Session analyste -> aucune page admin
+    def _mock_analyst_api(method, path, **kwargs):
+        if path == "/alerts":
+            return {"alerts": [], "count": 0}
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_analyst_api)
+    at_an = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at_an.session_state["auth_token"] = "tok_an"
+    at_an.session_state["auth_user"] = {
+        "analyst_id": 2,
+        "login": "analyst1",
+        "role": "analyst",
+        "must_change_password": False,
+    }
+    at_an.run()
+    assert not any("Fraudes signalées" in str(m.value) for m in at_an.markdown)
+    assert any("Mes alertes" in h.value for h in at_an.header)
+
+    # 4. Session admin -> "Fraudes signalées" visible dans la navigation / notifications
+    def _mock_admin_api(method, path, **kwargs):
+        if path == "/admin/notifications":
+            return {"notifications": [], "unread_count": 2}
+        if path == "/stats":
+            return {"total": 10, "by_status": {"nouvelle": 5, "en_cours": 2}, "workload": []}
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_admin_api)
+    at_adm = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at_adm.session_state["auth_token"] = "tok_adm"
+    at_adm.session_state["auth_user"] = {
+        "analyst_id": 1,
+        "login": "admin_demo",
+        "role": "admin",
+        "must_change_password": False,
+    }
+    at_adm.run()
+    assert any("Signalements non lus" in m.label for m in at_adm.sidebar.metric)
+    assert any("Tableau de bord administrateur" in h.value for h in at_adm.header)
+
+    # 5. Page Modèle en production : lecture seule, métriques affichées, aucun sélecteur de modèle
+    def _mock_model_page_api(method, path, **kwargs):
+        if path == "/model/info":
+            return {
+                "model_name": "fraudlens-detector",
+                "model_alias": "staging",
+                "model_version": "3",
+                "algo": "xgboost",
+                "feature_config": "complet",
+                "features_count": 13,
+                "active_features": ["amount", "log_amount"],
+                "run_id": "f819745cda354ed0901b9591fced9fd0",
+                "low_threshold": 0.000403,
+                "high_threshold": 0.800526,
+                "settings_version": 2,
+                "thresholds_source": "model_settings",
+                "selection_mode": "automatique — meilleur modèle unique verrouillé en production (aucun choix manuel)",
+                "metrics": {
+                    "val_pr_auc": 1.0,
+                    "test_pr_auc": 0.9832,
+                    "test_pr_auc_ci_low": 0.9569,
+                    "test_pr_auc_ci_high": 1.0,
+                    "test_recall": 0.9829,
+                    "test_precision": 1.0,
+                    "test_business_cost": 0.0,
+                },
+            }
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_model_page_api)
+    at_mod = AppTest.from_string("from src.ui.app import page_admin_model\npage_admin_model()", default_timeout=15)
+    at_mod.session_state["auth_token"] = "tok_adm"
+    at_mod.session_state["auth_user"] = {
+        "analyst_id": 1,
+        "login": "admin_demo",
+        "role": "admin",
+        "must_change_password": False,
+    }
+    at_mod.run()
+    assert any("Modèle en production" in h.value for h in at_mod.header)
+    assert any("PR-AUC Test" in m.label for m in at_mod.metric)
+    assert len(at_mod.info) == 0
+    assert len(at_mod.selectbox) == 0
+
+
+def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
+    """Parcours complet AppTest (Étape E) : login, changement MDP, alerte->confirmation->notification->traitement, surveillance, catalogue, état système, et blocage droits analyste."""
+    from streamlit.testing.v1 import AppTest
+
+    state = {
+        "must_change": True,
+        "alert_status": "nouvelle",
+        "alert_analyst": None,
+        "escalation_status": None,
+        "admin_decision": None,
+        "unread_notifs": 0,
+    }
+
+    def _mock_journey_api(method, path, **kwargs):
+        if path == "/auth/login":
+            body = kwargs.get("json_body") or {}
+            login = body.get("login")
+            role = "admin" if login == "adm_e2e" else "analyst"
+            return {
+                "access_token": f"tok_{role}",
+                "user": {
+                    "analyst_id": 1 if role == "admin" else 2,
+                    "login": login,
+                    "role": role,
+                    "must_change_password": state["must_change"] if role == "analyst" else False,
+                },
+            }
+        if path == "/auth/change-password":
+            state["must_change"] = False
+            return {
+                "user": {
+                    "analyst_id": 2,
+                    "login": "an_e2e",
+                    "role": "analyst",
+                    "must_change_password": False,
+                }
+            }
+        if path == "/alerts":
+            return {
+                "alerts": [
+                    {
+                        "alert_id": 42,
+                        "transaction_id": 90042,
+                        "customer_pseudo_id": "a" * 64,
+                        "type": "TRANSFER",
+                        "amount": 75000.0,
+                        "score": 0.992,
+                        "decision": "bloquer simulé",
+                        "status": state["alert_status"],
+                        "analyst": state["alert_analyst"],
+                        "escalated": state["escalation_status"] is not None,
+                        "explanation_text": "Montant élevé (75 000 unités monétaires). Contributions du modèle, pas une preuve de fraude.",
+                        "explanation": {"top_features": [{"feature": "amount", "value": 75000.0, "contribution": 4.2}]},
+                    }
+                ],
+                "count": 1,
+            }
+        if path == "/alerts/42":
+            return {
+                "alert_id": 42,
+                "transaction_id": 90042,
+                "customer_pseudo_id": "a" * 64,
+                "type": "TRANSFER",
+                "amount": 75000.0,
+                "score": 0.992,
+                "decision": "bloquer simulé",
+                "status": state["alert_status"],
+                "analyst": state["alert_analyst"],
+                "escalated": state["escalation_status"] is not None,
+                "explanation_text": "Montant élevé (75 000 unités monétaires). Contributions du modèle, pas une preuve de fraude.",
+                "explanation": {"top_features": [{"feature": "amount", "value": 75000.0, "contribution": 4.2}]},
+            }
+        if path == "/alerts/42/take":
+            state["alert_status"] = "en_cours"
+            state["alert_analyst"] = "an_e2e"
+            return {"alert_id": 42, "status": "en_cours"}
+        if path == "/alerts/42/confirm":
+            state["alert_status"] = "confirmée"
+            state["escalation_status"] = "reçue"
+            state["unread_notifs"] = 1
+            return {"alert_id": 42, "status": "confirmée", "escalation_id": 7}
+        if path == "/admin/notifications":
+            return {
+                "notifications": ([{"notification_id": 1, "escalation_id": 7, "type": "fraude_confirmée", "read_at": None}] if state["unread_notifs"] else []),
+                "unread_count": state["unread_notifs"],
+            }
+        if path == "/admin/escalations":
+            return {
+                "escalations": [
+                    {
+                        "escalation_id": 7,
+                        "alert_id": 42,
+                        "reason": "fraude_confirmée",
+                        "status": state["escalation_status"] or "reçue",
+                        "reported_by_login": "an_e2e",
+                        "amount": 75000.0,
+                        "score": 0.992,
+                        "comment": "Vérifié",
+                        "admin_decision": state["admin_decision"],
+                    }
+                ]
+            }
+        if path == "/admin/escalations/7/handle":
+            body = kwargs.get("json_body") or {}
+            state["escalation_status"] = "traitée"
+            state["admin_decision"] = body.get("admin_decision")
+            state["unread_notifs"] = 0
+            return {"escalation_id": 7, "status": "traitée", "admin_decision": state["admin_decision"]}
+        if path == "/admin/drift":
+            return {"reports": [{"report_id": 1, "window_label": "step>550", "drifted_share": 0.15, "dataset_drift": False, "score_drift": True, "created_at": "2026-12-11"}]}
+        if path == "/admin/performance":
+            return {"performance": [{"day_index": 24, "precision": 1.0, "recall": 0.98}], "labels_note": "étiquettes simulées"}
+        if path == "/admin/catalog":
+            return {
+                "openmetadata_deployed": False,
+                "tables": [{"storage_kind": "delta", "layer": "bronze", "table_name": "delta.bronze.transactions", "location": "lakehouse/bronze/transactions", "row_count": 318131}],
+                "columns": [{"table_name": "delta.bronze.transactions", "layer": "bronze", "storage_kind": "delta", "column_name": "value", "data_type": "string", "pii_classification": "personnelle"}],
+            }
+        if path == "/admin/system-status":
+            return {
+                "services": [
+                    {"service": "PostgreSQL", "status": "ok", "detail": "Connexion active"},
+                    {"service": "API FastAPI", "status": "ok", "detail": "En ligne"},
+                    {"service": "Kafka", "status": "ok", "detail": "3 topic(s)"},
+                    {"service": "Airflow", "status": "ok", "detail": "HTTP 200"},
+                    {"service": "Debezium Connect", "status": "ok", "detail": "HTTP 200"},
+                    {"service": "Grafana", "status": "ok", "detail": "HTTP 200"},
+                ],
+                "model": {"model_alias": "production", "model_version": "3", "settings_version": 2, "low_threshold": 0.000403, "high_threshold": 0.800526},
+                "pending_alerts": {"nouvelle": 0, "en_cours": 0, "total_en_attente": 0},
+                "fast_path_metric": {"kafka_lag": 0, "throughput_tps": 18.9},
+                "latest_drift": {"window_label": "step>550", "drifted_share": 0.15, "dataset_drift": False, "created_at": "2026-12-11"},
+                "latest_batch_runs": [{"run_id": 1, "step_name": "mart", "status": "success"}],
+                "links": {"grafana_url": "http://127.0.0.1:3000", "airflow_url": "http://127.0.0.1:8080", "superset_url": None},
+            }
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_journey_api)
+
+    # 1. Connexion analyste -> changement de mot de passe obligatoire
+    at_login = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
+    at_login.text_input[0].set_value("an_e2e").run()
+    at_login.text_input[1].set_value("TempPass123456").run()
+    at_login.button[0].click().run()
+    assert any("Changement de mot de passe obligatoire" in t.value for t in at_login.title)
+
+    # Soumission du nouveau mot de passe (>= 12 caractères)
+    at_login.text_input[0].set_value("NewAnalystStrong!2026").run()
+    at_login.text_input[1].set_value("NewAnalystStrong!2026").run()
+    at_login.button[0].click().run()
+    assert state["must_change"] is False
+    assert any("Mes alertes" in h.value for h in at_login.header)
+
+    # 2. Prise + confirmation de fraude de l'alerte #42 par l'analyste
+    take_btns = [b for b in at_login.button if "Prendre en charge cette alerte" in b.label]
+    assert take_btns
+    take_btns[0].click().run()
+    assert state["alert_status"] == "en_cours"
+
+    conf_btns = [b for b in at_login.button if "Confirmer la fraude" in b.label]
+    assert conf_btns
+    conf_btns[0].click().run()
+    assert state["alert_status"] == "confirmée"
+    assert state["unread_notifs"] == 1
+
+    # 3. Droits stricts : un analyste qui force l'ouverture des pages admin est bloqué
+    for admin_fn in ("page_admin_escalations", "page_admin_catalog", "page_admin_system_status"):
+        at_blk = AppTest.from_string(f"from src.ui.app import {admin_fn}\n{admin_fn}()", default_timeout=15)
+        at_blk.session_state["auth_token"] = "tok_analyst"
+        at_blk.session_state["auth_user"] = {"analyst_id": 2, "login": "an_e2e", "role": "analyst", "must_change_password": False}
+        at_blk.run()
+        assert any("Accès refusé" in e.value for e in at_blk.error)
+
+    # 4. Admin : voit la notification, traite le signalement, consulte surveillance, catalogue et état système
+    at_esc = AppTest.from_string("from src.ui.app import page_admin_escalations\npage_admin_escalations()", default_timeout=15)
+    at_esc.session_state["auth_token"] = "tok_admin"
+    at_esc.session_state["auth_user"] = {"analyst_id": 1, "login": "adm_e2e", "role": "admin", "must_change_password": False}
+    at_esc.run()
+    at_esc.text_input[0].set_value("Fraude avérée confirmée").run()
+    close_btns = [b for b in at_esc.button if "Clôturer le signalement" in b.label]
+    assert close_btns
+    close_btns[0].click().run()
+    assert state["escalation_status"] == "traitée"
+    assert state["unread_notifs"] == 0
+
+    for page_fn, expected_header in [
+        ("page_admin_drift", "Surveillance du modèle"),
+        ("page_admin_catalog", "Catalogue des données"),
+        ("page_admin_system_status", "État du système"),
+    ]:
+        at_pg = AppTest.from_string(f"from src.ui.app import {page_fn}\n{page_fn}()", default_timeout=15)
+        at_pg.session_state["auth_token"] = "tok_admin"
+        at_pg.session_state["auth_user"] = {"analyst_id": 1, "login": "adm_e2e", "role": "admin", "must_change_password": False}
+        at_pg.run()
+        assert any(expected_header in h.value for h in at_pg.header)
+
+

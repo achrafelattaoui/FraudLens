@@ -1,0 +1,134 @@
+{
+  "expectation_suite_name": "silver_transactions_suite",
+  "meta": {
+    "great_expectations_version": "0.18.19",
+    "description": "Suite de validation qualité de la couche Silver (règles bloquantes et non bloquantes pour FraudLens)"
+  },
+  "expectations": [
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "transaction_id"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "transaction_id_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "step"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "step_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "type"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "type_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "amount"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "amount_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "nameOrig"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "nameOrig_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_not_be_null",
+      "kwargs": {
+        "column": "nameDest"
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "nameDest_null"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_be_in_set",
+      "kwargs": {
+        "column": "type",
+        "value_set": [
+          "PAYMENT",
+          "TRANSFER",
+          "CASH_OUT",
+          "CASH_IN",
+          "DEBIT"
+        ]
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "unknown_transaction_type"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_be_between",
+      "kwargs": {
+        "column": "amount",
+        "min_value": 0.0
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "negative_amount"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_be_between",
+      "kwargs": {
+        "column": "step",
+        "min_value": 1
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "step_less_than_1"
+      }
+    },
+    {
+      "expectation_type": "expect_column_values_to_be_in_set",
+      "kwargs": {
+        "column": "isFraud",
+        "value_set": [0, 1]
+      },
+      "meta": {
+        "blocking": true,
+        "reason": "isFraud_not_binary"
+      }
+    },
+    {
+      "expectation_type": "expect_column_pair_values_balance_consistency",
+      "kwargs": {
+        "col_type": "type",
+        "col_old": "oldbalanceOrg",
+        "col_amount": "amount",
+        "col_new": "newbalanceOrig",
+        "tolerance": 0.01
+      },
+      "meta": {
+        "blocking": false,
+        "reason": "inconsistent_balance_signal",
+        "comment": "Règle non bloquante : pour CASH_IN (old + amount == new), pour autres types (old - amount == new). Tolérance 0.01. Signal de fraude potentiel tracé avec taux par type sans rejet."
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "status": "modèle non testé (Apache Superset non déployé)",
+  "dashboard_title": "FraudLens — Modèle de tableau de bord métier (non importé)",
+  "description": "Modèle déclaratif sans secret prévu pour Apache Superset sur le schéma PostgreSQL 'mart'. L'équivalent actif en production locale est la page BI intégrée dans Streamlit + Grafana.",
+  "source_database": {
+    "engine": "postgresql",
+    "schema": "mart",
+    "note": "Aucun mot de passe ni URI avec secret stocké dans ce fichier. Généré par src/mart/export_mart_to_postgres.py."
+  },
+  "charts": [
+    {
+      "id": "fraud_rate_by_type_and_period",
+      "title": "Taux de fraude par type et tranche temporelle (Cube complet)",
+      "viz_type": "dist_bar",
+      "dataset": "mart.cube_kpis",
+      "sql": "SELECT type, tranche_temporelle AS periode, nb_transactions, nb_frauds, ROUND((nb_frauds::numeric / NULLIF(nb_transactions, 0)), 6) AS taux_fraude FROM mart.cube_kpis WHERE grp_type = 0 AND grp_tranche = 0 AND grp_decision = 1 ORDER BY type, tranche_temporelle;"
+    },
+    {
+      "id": "exposed_amounts_by_type",
+      "title": "Montants exposés par type (unités monétaires, agrégats complets)",
+      "viz_type": "bar",
+      "dataset": "mart.operation_type_kpis",
+      "sql": "SELECT type, SUM(total_amount) AS montant_total_unites_monetaires, SUM(fraud_amount) AS montant_fraude_unites_monetaires, ROUND((SUM(nb_frauds)::numeric / NULLIF(SUM(nb_transactions), 0)), 6) AS fraud_rate FROM mart.operation_type_kpis GROUP BY type ORDER BY montant_fraude_unites_monetaires DESC;"
+    },
+    {
+      "id": "alerts_by_decision_and_status",
+      "title": "Alertes par décision et statut",
+      "viz_type": "pivot_table_v2",
+      "dataset": "public.alerts",
+      "sql": "SELECT decision, status, COUNT(*) AS nb_alertes, COALESCE(SUM(amount), 0) AS montant_unites_monetaires FROM public.alerts GROUP BY decision, status ORDER BY decision, status;"
+    },
+    {
+      "id": "model_performance_by_day",
+      "title": "Performance par jour (étiquettes simulées)",
+      "viz_type": "line",
+      "dataset": "mart.model_performance",
+      "sql": "SELECT period, day_index, nb_transactions, nb_frauds, precision, recall, pr_auc, labels_source FROM mart.model_performance ORDER BY day_index ASC;"
+    },
+    {
+      "id": "escalations_handled",
+      "title": "Signalements traités par jour",
+      "viz_type": "table",
+      "dataset": "mart.agg_escalations_daily",
+      "sql": "SELECT escalation_day, nb_escalations, fraude_confirmee, signalement_manuel, traitees, en_attente FROM mart.agg_escalations_daily ORDER BY escalation_day DESC;"
+    },
+    {
+      "id": "analyst_activity_pseudonymized",
+      "title": "Activité par analyste (ID pseudonymisé, sans PII)",
+      "viz_type": "table",
+      "dataset": "mart.agg_analyst_activity",
+      "sql": "SELECT analyst_id, activity_day, traitees, confirmees, rejetees, delai_moyen_s FROM mart.agg_analyst_activity ORDER BY activity_day DESC, analyst_id ASC;"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+confluent-kafka==2.6.0
+pydantic==2.9.2
+pandas==2.2.2
+numpy==1.26.4
+python-dotenv==1.0.1
+pytest==8.3.3
+pyspark==3.5.1
+delta-spark==3.2.0
+great-expectations==0.18.19
+mlflow==2.16.0
+scikit-learn==1.5.2
+xgboost==2.1.1
+matplotlib==3.9.2
+sqlalchemy==2.0.35
+fastapi==0.165.2
+uvicorn==0.55.0
+streamlit==1.60.0
+PyJWT==2.15.1
+requests==2.34.2
+rich==15.0.0
+psycopg[binary]==3.3.9
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1+cpu
