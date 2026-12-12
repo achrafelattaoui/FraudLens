@@ -507,6 +507,8 @@ def test_health_and_admin_system_status_routes(monkeypatch, migrated_conn):
     names = {s["service"] for s in body["services"]}
     assert {"PostgreSQL", "API FastAPI", "Kafka", "Airflow", "Debezium Connect", "Grafana"}.issubset(names)
     assert body["model"]["model_alias"] == "production"
+    assert body["disk"]["free_gb"] > 0
+    assert body["disk"]["total_gb"] > 0
     assert body["links"]["grafana_url"] == "http://127.0.0.1:3000"
     assert body["links"]["airflow_url"] == "http://127.0.0.1:8080"
 

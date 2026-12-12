@@ -129,11 +129,11 @@ def cmd_reject(conn, args) -> int:
 
 def _print_events(rows: List[Dict[str, Any]], title: str) -> None:
     table = Table(title=title, box=box.SIMPLE_HEAVY)
-    for col in ("event_id", "alert_id", "horodatage", "ancien statut", "nouveau statut", "analyste", "source", "commentaire"):
+    for col in ("event_id", "alert_id", "horodatage", "ancien statut", "nouveau statut", "analyste", "source"):
         table.add_column(col)
     for e in rows:
         table.add_row(str(e["event_id"]), str(e["alert_id"]), _fmt_ts(e["created_at"]), e["old_status"] or "—",
-                      e["new_status"], e["analyst"] or "—", e["source"], e["comment"] or "—")
+                      e["new_status"], e["analyst"] or "—", e["source"])
     console.print(table)
 
 

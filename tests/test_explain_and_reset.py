@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import xgboost as xgb
 
-from scripts.reset_demo import reset_demo_tables, validate_reset_preconditions
+from scripts.reset_demo import reset_app_mart_and_cdc, reset_demo_tables, validate_reset_preconditions
 from src.alerts import service
 from src.alerts.explain import (
     EXPLANATION_DISCLAIMER,
@@ -166,3 +166,47 @@ def test_reset_demo_clears_alerts_only_on_test_db(migrated_conn):
         assert cur.fetchone()["cnt"] == 1
         cur.execute("SELECT COUNT(*) AS cnt FROM model_settings;")
         assert cur.fetchone()["cnt"] == 1
+
+
+def test_reset_app_mart_and_cdc_preserves_transaction_tables(pg_schema_conn, tmp_path):
+    """reset_app_mart_and_cdc vide uniquement les tables du mart applicatif, jamais fact_transactions."""
+    from scripts.migrate_db import DEFAULT_MIGRATIONS_DIR, apply_migrations
+
+    conn, schema_name, dbname = pg_schema_conn
+    apply_migrations(
+        conn,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        tracking_uri="sqlite:///mlflow.db",
+        model_name="fraudlens-detector",
+        model_alias="production",
+        seed_settings=False,
+    )
+    conn.commit()
+
+    lk = tmp_path / "lakehouse"
+    mart = lk / "gold" / "mart"
+    (mart / "fact_alerts").mkdir(parents=True)
+    (mart / "fact_alerts" / "dummy.parquet").write_text("x", encoding="utf-8")
+    (mart / "fact_transactions").mkdir(parents=True)
+    tx_marker = mart / "fact_transactions" / "keep.parquet"
+    tx_marker.write_text("keep", encoding="utf-8")
+    wm = mart / "_app_watermarks.json"
+    wm.write_text('{"fact_alerts": 99}', encoding="utf-8")
+
+    class _DummySpark:
+        pass
+
+    res = reset_app_mart_and_cdc(
+        confirm=True,
+        environment="dev",
+        lakehouse_dir=str(lk),
+        dbname=dbname,
+        search_path=schema_name,
+        resync=False,
+        spark=_DummySpark(),
+    )
+    assert "fact_alerts" in res["cleared_mart_tables"]
+    assert res["watermark_removed"] is True
+    assert not (mart / "fact_alerts").exists()
+    assert not wm.exists()
+    assert tx_marker.exists()

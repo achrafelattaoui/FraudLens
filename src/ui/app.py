@@ -794,11 +794,12 @@ def page_admin_system_status() -> None:
             cols[idx % len(cols)].metric(str(s.get("service")), st_lbl, delta=str(s.get("detail") or ""), delta_color="off")
         st.dataframe(pd.DataFrame(svcs), use_container_width=True, hide_index=True)
 
-    st.subheader("Voie rapide, modèle actif et alertes en attente")
+    st.subheader("Voie rapide, modèle actif, alertes et stockage")
     mod = data.get("model") or {}
     pend = data.get("pending_alerts") or {}
     fp = data.get("fast_path_metric") or {}
-    k1, k2, k3, k4 = st.columns(4)
+    disk = data.get("disk") or {}
+    k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Modèle actif", f"{mod.get('model_alias', '—')} v{mod.get('model_version', '—')}")
     k2.metric(
         "Seuils actifs",
@@ -816,6 +817,12 @@ def page_admin_system_status() -> None:
         "Retard Kafka (voie rapide)",
         int(fp.get("kafka_lag", 0)) if fp else 0,
         delta=f"{float(fp.get('throughput_tps', 0.0)):.1f} tx/s" if fp else "aucun lot récent",
+        delta_color="off",
+    )
+    k5.metric(
+        "Espace disque libre",
+        f"{float(disk.get('free_gb', 0.0)):.2f} Go" if disk else "—",
+        delta=f"/ {float(disk.get('total_gb', 0.0)):.1f} Go" if disk else "indisponible",
         delta_color="off",
     )
 

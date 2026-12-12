@@ -242,6 +242,15 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
   ```
   > **Sécurité en production** : en développement, l'API écoute uniquement sur `127.0.0.1` avec CORS restreint à `FRAUDLENS_UI_ORIGIN` (`http://127.0.0.1:8501`). **HTTPS (terminaison TLS devant l'API et l'interface) est obligatoire en production** pour protéger les identifiants et les jetons JWT en transit.
 
+* **Scénario complet de démonstration (`scripts/demo.ps1`)** :
+  ```powershell
+  .\scripts\demo.ps1
+  ```
+  1. Remet à zéro la démonstration (`python -m scripts.reset_demo --confirm` avec `ENVIRONMENT=dev` : PostgreSQL, mart applicatif Delta et CDC brut, sans toucher aux tables de transactions).
+  2. Démarre les micro-services nécessaires sans `-v` (`base`, `cdc`, `bi`, `app`, `streaming`).
+  3. Enregistre le connecteur Debezium (`src.streaming.cdc_setup`) et rejoue par défaut `500` transactions de test à `20 msg/s` (`step >= 551`).
+  4. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8000/docs`, Grafana, Airflow) et la liste des comptes à créer en saisie masquée (`python -m src.api.create_admin` puis analystes via l'interface Admin).
+
 ---
 
 ## 🔍 Synthèse des Contrôles et Règles MLOps
@@ -249,5 +258,5 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
 1. **Règle d'or de l'évaluation** : Le seuil de décision est sélectionné **uniquement sur le jeu de validation** (au meilleur rappel sous contrainte de précision $\ge 90\%$), puis appliqué une seule fois sur le jeu de test.
 2. **Coût financier métier** :
    $$\text{Coût} = \sum_{\text{Fraudes manquées (FN)}} \text{Montant} + (fp\_cost \times \text{Nombre de faux positifs (FP)})$$
-3. **Model Registry** : Le meilleur modèle est systématiquement enregistré sous le nom `fraudlens-detector` avec l'alias **`staging`** (et non `production`) afin de permettre la validation humaine et les tests de drift avant déploiement.
-4. **Immuabilité du journal d'audit (`alert_events`)** : Un déclencheur PostgreSQL interdit toute opération `UPDATE` ou `DELETE` sur `alert_events`. Cette protection empêche les altérations et suppressions depuis l'application, **mais ne protège pas contre le propriétaire de la base** (qui dispose des droits DDL/TRUNCATE, comme pour `scripts/reset_demo.py` en environnement `dev`).
+3. **Model Registry** : La sélection automatique (`python -m src.models.select_production`) promeut l'unique meilleur modèle supervisé (`13` variables, `xgboost v3`) sous l'alias **`production`** de `fraudlens-detector` avec journal immuable `model_decisions` (aucun choix manuel dans l'API ni l'interface).
+4. **Immuabilité & RGPD (`alert_events`, `ERASURE_HMAC_KEY`)** : Un déclencheur PostgreSQL interdit `UPDATE` et `DELETE` sur `alert_events` (qui ne stocke aucun commentaire libre : ceux-ci restent dans `alerts` / `escalations`, effaçables via `src/governance/erase.py` avec empreinte HMAC-SHA256 dédiée `ERASURE_HMAC_KEY`). Cette protection empêche les altérations applicatives, **mais ne protège pas contre le propriétaire de la base** (qui dispose des droits DDL/TRUNCATE, comme pour `scripts/reset_demo.py` en environnement `dev`).

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import json
 import os
 
@@ -11,7 +12,7 @@ import pytest
 from scripts.migrate_db import DEFAULT_MIGRATIONS_DIR, apply_migrations
 from src.alerts import service
 from src.governance.catalog import classify_column_pii, scan_and_publish_catalog
-from src.governance.erase import erase_customer
+from src.governance.erase import compute_erasure_target_hash, erase_customer, get_erasure_hmac_key
 from src.governance.retention import load_retention_policy, run_retention
 from src.streaming.pseudonymization import pseudonymize_identifier
 from src.streaming.spark_session import get_spark
@@ -26,6 +27,17 @@ def test_retention_policy_requires_positive_env(monkeypatch):
     monkeypatch.delenv("RETENTION_BRONZE_DAYS", raising=False)
     with pytest.raises(ValueError, match="RETENTION_BRONZE_DAYS"):
         load_retention_policy()
+
+
+def test_erasure_hmac_key_required_and_rejects_example(monkeypatch):
+    """ERASURE_HMAC_KEY doit être définie et distincte des valeurs CHANGE_ME."""
+    monkeypatch.delenv("ERASURE_HMAC_KEY", raising=False)
+    with pytest.raises(ValueError, match="ERASURE_HMAC_KEY"):
+        get_erasure_hmac_key()
+
+    monkeypatch.setenv("ERASURE_HMAC_KEY", "CHANGE_ME_ERASURE_HMAC_KEY_32_BYTES_EXAMPLE")
+    with pytest.raises(ValueError, match="CHANGE_ME|exemple"):
+        get_erasure_hmac_key()
 
 
 def test_governance_events_is_immutable(migrated_conn):
@@ -280,8 +292,9 @@ def test_retention_dry_run_and_apply_with_delta(pg_schema_conn, tmp_path):
 
 
 @pytest.mark.slow
-def test_end_to_end_erasure_removes_bronze_cdc_silver_gold_and_anonymizes_pg(pg_schema_conn, tmp_path):
-    """Teste l'effacement RGPD de bout en bout (Bronze JSON, CDC brut, Silver, Gold, Mart, commentaires PG)."""
+def test_end_to_end_erasure_removes_bronze_cdc_silver_gold_and_anonymizes_pg(pg_schema_conn, tmp_path, monkeypatch):
+    """Teste l'effacement RGPD de bout en bout (Bronze JSON, CDC brut, Silver, Gold, Mart, commentaires PG et HMAC dédié)."""
+    monkeypatch.setenv("ERASURE_HMAC_KEY", "unit_test_erasure_hmac_key_only_9f8e7d6c5b4a")
     conn, schema_name, dbname = pg_schema_conn
     apply_migrations(
         conn,
@@ -422,8 +435,10 @@ def test_end_to_end_erasure_removes_bronze_cdc_silver_gold_and_anonymizes_pg(pg_
             spark=spark,
         )
 
-        expected_hash = hashlib.sha256(target_id.encode("utf-8")).hexdigest()
-        assert res["target_hash"] == expected_hash
+        raw_sha256 = hashlib.sha256(target_id.encode("utf-8")).hexdigest()
+        expected_hmac = compute_erasure_target_hash(target_id)
+        assert res["target_hash"] == expected_hmac
+        assert res["target_hash"] != raw_sha256
         assert target_id not in json.dumps(res)
         assert target_pseudo not in json.dumps(res)
         assert res["affected_counts"]["pg_alerts_anonymized"] == 1
@@ -458,11 +473,20 @@ def test_end_to_end_erasure_removes_bronze_cdc_silver_gold_and_anonymizes_pg(pg_
         assert esc_after["comment"] == "[ERASED_RGPD]"
         assert esc_after["admin_comment"] == "[ERASED_RGPD]"
 
-        cur.execute("SELECT COUNT(*) AS cnt FROM alert_events WHERE alert_id = %s;", (target_alert_id,))
-        assert int(cur.fetchone()["cnt"]) >= 2
+        cur.execute("SELECT * FROM alert_events WHERE alert_id = %s;", (target_alert_id,))
+        ev_rows = cur.fetchall()
+        assert len(ev_rows) >= 2
+        for ev_r in ev_rows:
+            assert "comment" not in ev_r
+            assert target_id not in json.dumps(dict(ev_r), default=str)
+
+        cur.execute("SELECT details FROM escalation_events;")
+        for esc_ev in cur.fetchall():
+            assert target_id not in json.dumps(esc_ev["details"] or {}, ensure_ascii=False)
 
         cur.execute("SELECT event_type, target_hash, details FROM governance_events ORDER BY event_id DESC LIMIT 1;")
         gev = cur.fetchone()
         assert gev["event_type"] == "erasure"
-        assert gev["target_hash"] == hashlib.sha256(target_id.encode("utf-8")).hexdigest()
+        assert gev["target_hash"] == expected_hmac
+        assert gev["target_hash"] != raw_sha256
         assert target_id not in (gev["details"] or "")

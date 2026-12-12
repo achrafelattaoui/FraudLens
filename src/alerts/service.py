@@ -154,13 +154,13 @@ def build_alert_rows(scored_rows: Iterable[Mapping[str, Any]]) -> List[Dict[str,
 
 # --- Accès base ---------------------------------------------------------------
 def _log_event(cur, alert_id: int, old_status: Optional[str], new_status: str,
-               analyst: Optional[str], source: str, comment: Optional[str]) -> None:
+               analyst: Optional[str], source: str) -> None:
     cur.execute(
         """
-        INSERT INTO alert_events (alert_id, old_status, new_status, analyst, source, comment)
-        VALUES (%s, %s, %s, %s, %s, %s);
+        INSERT INTO alert_events (alert_id, old_status, new_status, analyst, source)
+        VALUES (%s, %s, %s, %s, %s);
         """,
-        (alert_id, old_status, new_status, analyst, source, comment),
+        (alert_id, old_status, new_status, analyst, source),
     )
 
 
@@ -195,8 +195,7 @@ def insert_alerts(conn, scored_rows: Iterable[Mapping[str, Any]], source: str) -
                 inserted = cur.fetchone()
                 if inserted is None:
                     continue
-                _log_event(cur, inserted["alert_id"], None, STATUS_NEW, None, source,
-                           f"Alerte créée (décision '{row['decision']}')")
+                _log_event(cur, inserted["alert_id"], None, STATUS_NEW, None, source)
                 created += 1
     return created
 
@@ -294,7 +293,7 @@ def transition(conn, alert_id: int, new_status: str, *, source: str,
                     """,
                     (new_status, VERDICT_BY_STATUS[new_status], comment, alert_id),
                 )
-            _log_event(cur, alert_id, old_status, new_status, acting_analyst, source, comment)
+            _log_event(cur, alert_id, old_status, new_status, acting_analyst, source)
     return get_alert(conn, alert_id)
 
 
@@ -322,7 +321,7 @@ def get_history(conn, alert_id: int) -> List[Dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT event_id, alert_id, old_status, new_status, analyst, source, created_at, comment
+            SELECT event_id, alert_id, old_status, new_status, analyst, source, created_at
             FROM alert_events WHERE alert_id = %s ORDER BY created_at ASC, event_id ASC;
             """,
             (alert_id,),
@@ -332,7 +331,7 @@ def get_history(conn, alert_id: int) -> List[Dict[str, Any]]:
 
 def list_events(conn, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """Contenu du journal alert_events (tous événements, ordre chronologique)."""
-    sql = ("SELECT event_id, alert_id, old_status, new_status, analyst, source, created_at, comment "
+    sql = ("SELECT event_id, alert_id, old_status, new_status, analyst, source, created_at "
            "FROM alert_events ORDER BY created_at ASC, event_id ASC")
     params: List[Any] = []
     if limit is not None:
@@ -796,7 +795,7 @@ def _create_escalation_and_notifications(
         INSERT INTO escalation_events (escalation_id, actor_analyst_id, action, old_status, new_status, details)
         VALUES (%s, %s, %s, NULL, 'reçue', CAST(%s AS JSONB));
         """,
-        (esc_id, int(reported_by), f"créée ({reason})", json.dumps({"comment": comment})),
+        (esc_id, int(reported_by), f"créée ({reason})", json.dumps({"reason": reason})),
     )
     cur.execute("SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE;")
     admins = cur.fetchall()
@@ -838,7 +837,7 @@ def confirm_alert_with_escalation(
                 """,
                 (STATUS_CONFIRMED, VERDICT_BY_STATUS[STATUS_CONFIRMED], comment, alert_id),
             )
-            _log_event(cur, alert_id, old_status, STATUS_CONFIRMED, analyst_login, source, comment)
+            _log_event(cur, alert_id, old_status, STATUS_CONFIRMED, analyst_login, source)
             esc_id = _create_escalation_and_notifications(
                 cur,
                 alert_id=alert_id,
@@ -920,13 +919,10 @@ def reassign_alert_admin(
             old_status = row["status"]
             new_status = STATUS_IN_PROGRESS if old_status == STATUS_NEW else old_status
             cur.execute(
-                "UPDATE alerts SET analyst = %s, status = %s WHERE alert_id = %s;",
-                (new_analyst, new_status, alert_id),
+                "UPDATE alerts SET analyst = %s, status = %s, comment = COALESCE(%s, comment) WHERE alert_id = %s;",
+                (new_analyst, new_status, comment, alert_id),
             )
-            note = f"Réaffectation ({row['analyst']} -> {new_analyst}) par {admin_login}" + (
-                f" : {comment}" if comment else ""
-            )
-            _log_event(cur, alert_id, old_status, new_status, admin_login, "api_admin", note)
+            _log_event(cur, alert_id, old_status, new_status, admin_login, "api_admin")
     return get_alert(conn, alert_id)
 
 
@@ -966,7 +962,7 @@ def list_events_for_analyst(conn, analyst_login: str, limit: int = 200) -> List[
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT e.event_id, e.alert_id, e.old_status, e.new_status, e.analyst, e.source, e.created_at, e.comment
+            SELECT e.event_id, e.alert_id, e.old_status, e.new_status, e.analyst, e.source, e.created_at
             FROM alert_events e
             JOIN alerts a ON a.alert_id = e.alert_id
             WHERE e.analyst = %s OR a.analyst = %s

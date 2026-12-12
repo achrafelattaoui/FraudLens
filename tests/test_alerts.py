@@ -140,11 +140,13 @@ def test_valid_transitions_and_audit_journal(migrated_conn):
     assert hist1[1]["analyst"] == "analyste_a"
 
     hist2 = service.get_history(migrated_conn, a2_id)
-    assert [(e["old_status"], e["new_status"], e["comment"]) for e in hist2] == [
-        (None, "nouvelle", "Alerte créée (décision 'bloquer simulé')"),
-        ("nouvelle", "en_cours", None),
-        ("en_cours", "rejetée", "Faux positif client"),
+    assert [(e["old_status"], e["new_status"], e["source"]) for e in hist2] == [
+        (None, "nouvelle", "scoring_job"),
+        ("nouvelle", "en_cours", "console"),
+        ("en_cours", "rejetée", "console"),
     ]
+    assert all("comment" not in e for e in hist2)
+    assert rej2["comment"] == "Faux positif client"
 
     stats = service.get_stats(migrated_conn)
     assert stats["total"] == 4

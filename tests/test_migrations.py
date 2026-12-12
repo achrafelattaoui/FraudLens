@@ -83,10 +83,20 @@ def test_migrations_idempotent_without_data_loss(pg_schema_conn):
 
 
 def test_alert_events_forbids_update_and_delete(migrated_conn):
-    """Vérifie que le déclencheur SQL interdit toute modification ou suppression sur alert_events."""
+    """Vérifie que le déclencheur SQL interdit toute modification/suppression et qu'aucun commentaire libre n'est stocké."""
     conn = migrated_conn
     with conn.transaction():
         with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'alert_events';
+                """
+            )
+            cols = {r["column_name"] for r in cur.fetchall()}
+            assert "comment" not in cols
+
             cur.execute(
                 """
                 INSERT INTO alerts (
@@ -100,8 +110,8 @@ def test_alert_events_forbids_update_and_delete(migrated_conn):
             alert_id = cur.fetchone()["alert_id"]
             cur.execute(
                 """
-                INSERT INTO alert_events (alert_id, old_status, new_status, analyst, source, comment)
-                VALUES (%s, NULL, 'nouvelle', NULL, 'scoring_job', 'Création initiale')
+                INSERT INTO alert_events (alert_id, old_status, new_status, analyst, source)
+                VALUES (%s, NULL, 'nouvelle', NULL, 'scoring_job')
                 RETURNING event_id;
                 """,
                 (alert_id,),
@@ -111,7 +121,7 @@ def test_alert_events_forbids_update_and_delete(migrated_conn):
     with pytest.raises(psycopg.errors.InsufficientPrivilege) as exc_update:
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute("UPDATE alert_events SET comment = %s WHERE event_id = %s;", ("altération", event_id))
+                cur.execute("UPDATE alert_events SET source = %s WHERE event_id = %s;", ("altération", event_id))
     assert "immuable" in str(exc_update.value).lower()
 
     with pytest.raises(psycopg.errors.InsufficientPrivilege) as exc_delete:
@@ -121,5 +131,5 @@ def test_alert_events_forbids_update_and_delete(migrated_conn):
     assert "immuable" in str(exc_delete.value).lower()
 
     with conn.cursor() as cur:
-        cur.execute("SELECT comment FROM alert_events WHERE event_id = %s;", (event_id,))
-        assert cur.fetchone()["comment"] == "Création initiale"
+        cur.execute("SELECT source FROM alert_events WHERE event_id = %s;", (event_id,))
+        assert cur.fetchone()["source"] == "scoring_job"

@@ -2,14 +2,15 @@
 
 Sécurité stricte :
 - N'affiche, ne journalise et ne persiste JAMAIS l'identifiant client en clair ni son
-  pseudonyme HMAC (`pseudo`) : seule l'empreinte SHA-256 (`target_hash`) est enregistrée
-  dans `governance_events`.
+  pseudonyme HMAC (`pseudo`) : seule l'empreinte HMAC-SHA256 dédiée (`target_hash`, calculée
+  via `ERASURE_HMAC_KEY`) est enregistrée dans `governance_events`.
 - Supprime les données correspondantes dans Bronze (`transactions` JSON brut et
   `cdc/events`), Silver (`transactions`, `quarantine`), Gold (`features`, `scores`,
   `batch_scores`, `scores_reconciled`, `mart/*`), ainsi que PostgreSQL `mart.*`.
 - Anonymise les alertes (`alerts.customer_pseudo_id`, `alerts.comment`) et les
   commentaires libres des signalements (`escalations.comment`, `escalations.admin_comment`),
-  tout en conservant les journaux immuables (`alert_events`, `escalation_events`).
+  tout en conservant les journaux immuables (`alert_events`, `escalation_events`, sans
+  commentaire libre).
 
 Fondement et limites documentés :
 - Base légale : la lutte contre la fraude (intérêt légitime / obligation légale) justifie
@@ -21,6 +22,7 @@ Fondement et limites documentés :
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 from typing import Any, Dict, Iterable, List, Optional, Set
@@ -33,6 +35,23 @@ from src.streaming.pseudonymization import pseudonymize_identifier
 from src.streaming.spark_session import get_spark
 
 load_dotenv()
+
+
+def get_erasure_hmac_key() -> bytes:
+    """Lit la clé HMAC-SHA256 dédiée à l'empreinte d'effacement (sans jamais l'afficher)."""
+    raw = os.getenv("ERASURE_HMAC_KEY")
+    if not raw or not raw.strip():
+        raise ValueError("Variable d'environnement obligatoire manquante : ERASURE_HMAC_KEY")
+    val = raw.strip()
+    if val.startswith("CHANGE_ME"):
+        raise ValueError("ERASURE_HMAC_KEY contient encore une valeur d'exemple : configurez une clé aléatoire.")
+    return val.encode("utf-8")
+
+
+def compute_erasure_target_hash(customer_id: str, erasure_key: Optional[bytes] = None) -> str:
+    """Calcule l'empreinte HMAC-SHA256 dédiée d'un identifiant client pour governance_events."""
+    key = erasure_key if erasure_key is not None else get_erasure_hmac_key()
+    return hmac.new(key, customer_id.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def _require_erasure_marker(override: Optional[str] = None) -> str:
@@ -109,7 +128,7 @@ def erase_customer(
     if not pseudo:
         raise ValueError("Échec du calcul de pseudonyme HMAC pour l'effacement.")
 
-    target_hash = hashlib.sha256(clean_id.encode("utf-8")).hexdigest()
+    target_hash = compute_erasure_target_hash(clean_id)
     anon_pseudo = f"{marker}:{target_hash[:12]}"
     redacted_comment = f"[{marker}]"
 
@@ -333,9 +352,9 @@ def erase_customer(
 
     # 3. Journaliser dans governance_events (SANS identifiant en clair ni pseudonyme HMAC)
     details = (
-        "Effacement RGPD exécuté (empreinte SHA-256 uniquement). "
+        "Effacement RGPD exécuté (empreinte HMAC-SHA256 dédiée ERASURE_HMAC_KEY uniquement). "
         "Fondement : prévention de la fraude (conservation limitée) ; "
-        "Limites : alert_events et escalation_events restent immuables dans PostgreSQL."
+        "Limites : alert_events et escalation_events restent immuables sans commentaire libre dans PostgreSQL."
     )
     with get_connection(dbname=dbname, search_path=search_path) as conn:
         with conn.transaction():

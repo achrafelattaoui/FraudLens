@@ -242,6 +242,10 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
                 ],
                 "count": 1,
             }
+        if path == "/alerts/999":
+            from src.ui.client import ApiRequestError
+
+            raise ApiRequestError("Alerte 999 introuvable (HTTP 404).")
         if path == "/alerts/42":
             return {
                 "alert_id": 42,
@@ -303,6 +307,38 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
                 "tables": [{"storage_kind": "delta", "layer": "bronze", "table_name": "delta.bronze.transactions", "location": "lakehouse/bronze/transactions", "row_count": 318131}],
                 "columns": [{"table_name": "delta.bronze.transactions", "layer": "bronze", "storage_kind": "delta", "column_name": "value", "data_type": "string", "pii_classification": "personnelle"}],
             }
+        if path == "/model/info":
+            return {
+                "model_name": "fraudlens-detector",
+                "model_alias": "production",
+                "model_version": "3",
+                "algo": "xgboost",
+                "feature_config": "complet",
+                "features_count": 13,
+                "active_features": ["amount", "log_amount"],
+                "run_id": "f819745cda354ed0901b9591fced9fd0",
+                "low_threshold": 0.000403,
+                "high_threshold": 0.800526,
+                "settings_version": 2,
+                "thresholds_source": "model_settings",
+                "selection_mode": "automatique — meilleur modèle unique verrouillé en production (aucun choix manuel)",
+                "metrics": {
+                    "val_pr_auc": 1.0,
+                    "test_pr_auc": 0.9832,
+                    "test_pr_auc_ci_low": 0.9569,
+                    "test_pr_auc_ci_high": 1.0,
+                    "test_recall": 0.9829,
+                    "test_precision": 1.0,
+                    "test_business_cost": 0.0,
+                },
+            }
+        if path == "/admin/governance":
+            return {
+                "policy": {"bronze_days": 30, "cdc_bronze_days": 30, "quarantine_days": 30, "reports_days": 90, "vacuum_hours": 0.0},
+                "legal_basis": "Prévention de la fraude (conservation limitée).",
+                "events": [{"event_id": 1, "event_type": "erasure", "actor": "admin", "mode": "apply", "target_hash": "abcd" * 16, "created_at": "2026-12-12"}],
+                "access_log": [],
+            }
         if path == "/admin/system-status":
             return {
                 "services": [
@@ -316,6 +352,7 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
                 "model": {"model_alias": "production", "model_version": "3", "settings_version": 2, "low_threshold": 0.000403, "high_threshold": 0.800526},
                 "pending_alerts": {"nouvelle": 0, "en_cours": 0, "total_en_attente": 0},
                 "fast_path_metric": {"kafka_lag": 0, "throughput_tps": 18.9},
+                "disk": {"free_gb": 21.8, "total_gb": 510.9},
                 "latest_drift": {"window_label": "step>550", "drifted_share": 0.15, "dataset_drift": False, "created_at": "2026-12-11"},
                 "latest_batch_runs": [{"run_id": 1, "step_name": "mart", "status": "success"}],
                 "links": {"grafana_url": "http://127.0.0.1:3000", "airflow_url": "http://127.0.0.1:8080", "superset_url": None},
@@ -350,15 +387,28 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
     assert state["alert_status"] == "confirmée"
     assert state["unread_notifs"] == 1
 
-    # 3. Droits stricts : un analyste qui force l'ouverture des pages admin est bloqué
-    for admin_fn in ("page_admin_escalations", "page_admin_catalog", "page_admin_system_status"):
+    # 3. Droits stricts : un analyste ne voit aucune alerte d'un autre analyste (404 / absente de sa file) ni aucune page admin
+    from src.ui.client import ApiRequestError, allowed_page_keys_for_role
+    assert not any(k.startswith("admin_") for k in allowed_page_keys_for_role("analyst"))
+    assert "999" not in str(at_login.selectbox[1].options)
+    with pytest.raises(ApiRequestError, match="404|introuvable"):
+        _mock_journey_api("GET", "/alerts/999")
+
+    for admin_fn in (
+        "page_admin_escalations",
+        "page_admin_drift",
+        "page_admin_model",
+        "page_admin_catalog",
+        "page_admin_governance",
+        "page_admin_system_status",
+    ):
         at_blk = AppTest.from_string(f"from src.ui.app import {admin_fn}\n{admin_fn}()", default_timeout=15)
         at_blk.session_state["auth_token"] = "tok_analyst"
         at_blk.session_state["auth_user"] = {"analyst_id": 2, "login": "an_e2e", "role": "analyst", "must_change_password": False}
         at_blk.run()
         assert any("Accès refusé" in e.value for e in at_blk.error)
 
-    # 4. Admin : voit la notification, traite le signalement, consulte surveillance, catalogue et état système
+    # 4. Admin : voit la notification, traite le signalement, consulte Surveillance, Modèle, Catalogue, Gouvernance et État du système
     at_esc = AppTest.from_string("from src.ui.app import page_admin_escalations\npage_admin_escalations()", default_timeout=15)
     at_esc.session_state["auth_token"] = "tok_admin"
     at_esc.session_state["auth_user"] = {"analyst_id": 1, "login": "adm_e2e", "role": "admin", "must_change_password": False}
@@ -372,7 +422,9 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
 
     for page_fn, expected_header in [
         ("page_admin_drift", "Surveillance du modèle"),
+        ("page_admin_model", "Modèle en production"),
         ("page_admin_catalog", "Catalogue des données"),
+        ("page_admin_governance", "Gouvernance RGPD"),
         ("page_admin_system_status", "État du système"),
     ]:
         at_pg = AppTest.from_string(f"from src.ui.app import {page_fn}\n{page_fn}()", default_timeout=15)
@@ -380,5 +432,7 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
         at_pg.session_state["auth_user"] = {"analyst_id": 1, "login": "adm_e2e", "role": "admin", "must_change_password": False}
         at_pg.run()
         assert any(expected_header in h.value for h in at_pg.header)
+        if page_fn == "page_admin_system_status":
+            assert any("Espace disque libre" in m.label for m in at_pg.metric)
 
 

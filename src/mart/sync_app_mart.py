@@ -65,6 +65,12 @@ def _merge_delta_df(spark, pdf: pd.DataFrame, target_path: str, pk_col: str, sch
     from delta.tables import DeltaTable
 
     if pdf.empty:
+        if schema is not None and (not os.path.exists(target_path) or not DeltaTable.isDeltaTable(spark, target_path)):
+            os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+            empty_pdf = pd.DataFrame({f.name: pd.Series(dtype="object") for f in schema.fields})
+            spark.createDataFrame(empty_pdf, schema=schema).write.format("delta").mode("overwrite").option(
+                "overwriteSchema", "true"
+            ).save(target_path)
         return 0
     bad_cols = FORBIDDEN_PII_COLUMNS.intersection(pdf.columns)
     if bad_cols:

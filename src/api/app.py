@@ -12,6 +12,7 @@ Choix de sécurité documenté :
 
 from contextlib import contextmanager
 import os
+import shutil
 from typing import Any, Callable, Dict, List, Optional
 
 from dotenv import load_dotenv
@@ -955,6 +956,7 @@ def create_app(
             *ext_probes,
         ]
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_system_status", resource="admin:system", result="autorisé")
+        du = shutil.disk_usage(".")
         return {
             "services": services,
             "model": {
@@ -970,6 +972,10 @@ def create_app(
             "latest_batch_runs": snap["latest_batch_runs"],
             "latest_drift": snap["latest_drift"],
             "fast_path_metric": snap["fast_path_metric"],
+            "disk": {
+                "free_gb": round(du.free / 1e9, 2),
+                "total_gb": round(du.total / 1e9, 2),
+            },
             "links": {
                 "grafana_url": os.getenv("GRAFANA_URL", "").strip() or None,
                 "airflow_url": os.getenv("AIRFLOW_WEBSERVER_URL", "").strip() or None,
