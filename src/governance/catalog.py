@@ -194,7 +194,7 @@ def scan_and_publish_catalog(
                     "description": col_descriptions.get(field.name, ""),
                 })
 
-    with get_connection(dbname=dbname, search_path=search_path, autocommit=True) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, autocommit=True, role="batch") as conn:
         schemas_to_scan = [search_path] if search_path else ["public", "mart"]
         pg_tables: List[Tuple[str, str]] = []
         with conn.cursor() as cur:
@@ -217,10 +217,16 @@ def scan_and_publish_catalog(
                 cnt = int(cur.fetchone()["cnt"])
                 cur.execute(
                     """
-                    SELECT column_name, data_type
-                    FROM information_schema.columns
-                    WHERE table_schema = %s AND table_name = %s
-                    ORDER BY ordinal_position ASC;
+                    SELECT a.attname AS column_name,
+                           pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
+                    FROM pg_catalog.pg_attribute a
+                    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = %s
+                      AND c.relname = %s
+                      AND a.attnum > 0
+                      AND NOT a.attisdropped
+                    ORDER BY a.attnum ASC;
                     """,
                     (sch, tname),
                 )

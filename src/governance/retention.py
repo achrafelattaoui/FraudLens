@@ -220,7 +220,7 @@ def run_retention(
         f"Rapports={reports_res['expired_files']}."
     )
 
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute(

@@ -281,11 +281,23 @@ def apply_cdc_events_to_mart(
         if tbl in grouped:
             grouped[tbl].append(ev)
 
+    candidate_logins = sorted(
+        {
+            str(ev["payload"].get("analyst"))
+            for tbl in ("alerts", "alert_events")
+            for ev in grouped[tbl]
+            if isinstance(ev.get("payload"), dict) and ev["payload"].get("analyst")
+        }
+    )
+    login_to_id: Dict[str, int] = {}
     summary: Dict[str, Dict[str, int]] = {}
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT analyst_id, login FROM analysts;")
-            login_to_id = {str(r["login"]): int(r["analyst_id"]) for r in cur.fetchall()}
+            for lg in candidate_logins:
+                cur.execute("SELECT resolve_analyst_id(%s) AS analyst_id;", (lg,))
+                row = cur.fetchone()
+                if row and row["analyst_id"] is not None:
+                    login_to_id[lg] = int(row["analyst_id"])
 
         # Met à jour dim_analyst (sans PII) et fact_access_log
         sync_dim_analyst(spark, conn, mart_dir=mart_dir, watermarks=watermarks)

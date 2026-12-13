@@ -248,7 +248,7 @@ def create_app(
         if conn_factory is not None:
             yield conn_factory()
         else:
-            with get_connection(dbname=dbname, autocommit=True) as c:
+            with get_connection(dbname=dbname, autocommit=True, role="api") as c:
                 yield c
 
     def get_db():

@@ -91,7 +91,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT decision, status, COUNT(*) AS nb_alertes, ROUND(COALESCE(SUM(amount), 0)::numeric, 2) AS montant_expose_unites_monetaires FROM alerts GROUP BY decision, status ORDER BY nb_alertes DESC;",
+          "rawSql": "SELECT decision, status, COUNT(*) AS nb_alertes, ROUND(COALESCE(SUM(amount), 0)::numeric, 2) AS montant_expose_unites_monetaires FROM mart.fact_alerts GROUP BY decision, status ORDER BY nb_alertes DESC;",
           "refId": "A"
         }
       ],
@@ -112,7 +112,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT run_id, step_name, status, row_count, started_at, finished_at FROM batch_runs ORDER BY started_at DESC LIMIT 25;",
+          "rawSql": "SELECT run_id, step_name, status, rows_processed, started_at, finished_at FROM batch_runs ORDER BY started_at DESC LIMIT 25;",
           "refId": "A"
         }
       ],
@@ -133,7 +133,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT report_id, window_label, ROUND(drifted_share::numeric, 4) AS part_variables_derivees, dataset_drift, score_drift_detected, ROUND(COALESCE(score_drift_value, 0)::numeric, 4) AS derive_score, created_at FROM drift_reports ORDER BY created_at DESC LIMIT 15;",
+          "rawSql": "SELECT report_id, window_label, ROUND(drifted_share::numeric, 4) AS part_variables_derivees, dataset_drift, score_drift, ROUND(COALESCE(score_drift_p_value, 0)::numeric, 4) AS score_drift_p_value, created_at FROM drift_reports ORDER BY created_at DESC LIMIT 15;",
           "refId": "A"
         }
       ],

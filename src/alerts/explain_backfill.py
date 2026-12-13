@@ -40,7 +40,7 @@ def run_explain_backfill(
     bundle = load_registered_model_bundle(tracking_uri=tracking_uri, model_name=model_name, model_alias=model_alias)
     active_features = bundle["active_features"]
 
-    with get_connection() as conn:
+    with get_connection(role="batch") as conn:
         with conn.cursor() as cur:
             where = "" if force else "WHERE explanation IS NULL OR explanation_text IS NULL"
             cur.execute(f"SELECT alert_id, transaction_id, type, amount, score FROM alerts {where} ORDER BY alert_id;")
@@ -98,7 +98,7 @@ def run_explain_backfill(
         }
         for tid, expl in zip(tx_ids, explanations)
     ]
-    with get_connection() as conn:
+    with get_connection(role="batch") as conn:
         updated = service.update_alert_explanations(conn, updates)
 
     print(

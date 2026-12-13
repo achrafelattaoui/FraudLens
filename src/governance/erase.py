@@ -138,7 +138,7 @@ def erase_customer(
 
     # 1. Identifier et anonymiser dans PostgreSQL (alerts, escalations) + nettoyer mart.* PG
     pg_schema = bi_schema or os.getenv("POSTGRES_BI_SCHEMA", "mart")
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute(
@@ -356,7 +356,7 @@ def erase_customer(
         "Fondement : prévention de la fraude (conservation limitée) ; "
         "Limites : alert_events et escalation_events restent immuables sans commentaire libre dans PostgreSQL."
     )
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute(

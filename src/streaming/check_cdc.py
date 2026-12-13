@@ -67,7 +67,7 @@ def check_cdc(
     print("=" * 90)
 
     # 1. Publication et privilèges PostgreSQL (hors analysts)
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT tablename FROM pg_publication_tables WHERE pubname = %s ORDER BY tablename;",
@@ -146,7 +146,7 @@ def check_cdc(
             _fail(f"Sécurité Bronze CDC compromise : analysts={analysts_cnt}, password_hash={pw_hits}.")
 
     # 4. Cohérence comptes PostgreSQL vs Gold Mart (5 tables CDC) + RGPD
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.cursor() as cur:
             for _, (mart_tbl, _, pg_tbl) in CDC_TABLE_MAP.items():
                 cur.execute(f"SELECT COUNT(*) AS cnt FROM {pg_tbl};")

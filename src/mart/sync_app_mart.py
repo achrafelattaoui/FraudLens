@@ -286,7 +286,7 @@ def refresh_app_mart_aggregates(spark, conn, *, mart_dir: str) -> Tuple[int, int
             GROUP BY alert_id
         )
         SELECT
-            an.analyst_id,
+            resolve_analyst_id(a.analyst) AS analyst_id,
             DATE(COALESCE(a.verdict_at, a.created_at)) AS activity_day,
             COUNT(*) FILTER (WHERE a.status IN ('confirmée', 'rejetée')) AS traitees,
             COUNT(*) FILTER (WHERE a.status = 'confirmée') AS confirmees,
@@ -294,11 +294,11 @@ def refresh_app_mart_aggregates(spark, conn, *, mart_dir: str) -> Tuple[int, int
             AVG(EXTRACT(EPOCH FROM (a.verdict_at - t.taken_at)))
                 FILTER (WHERE a.verdict_at IS NOT NULL AND t.taken_at IS NOT NULL) AS delai_moyen_s
         FROM alerts a
-        JOIN analysts an ON an.login = a.analyst
         LEFT JOIN taken t ON t.alert_id = a.alert_id
         WHERE a.status IN ('confirmée', 'rejetée')
-        GROUP BY an.analyst_id, DATE(COALESCE(a.verdict_at, a.created_at))
-        ORDER BY activity_day DESC, an.analyst_id ASC;
+          AND resolve_analyst_id(a.analyst) IS NOT NULL
+        GROUP BY resolve_analyst_id(a.analyst), DATE(COALESCE(a.verdict_at, a.created_at))
+        ORDER BY activity_day DESC, analyst_id ASC;
         """,
     )
     from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
@@ -386,7 +386,7 @@ def sync_app_mart(
     watermarks = load_watermarks(wm_path)
     merged_counts: Dict[str, int] = {}
 
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         schemas = get_app_mart_schemas()
         # 1. dim_analyst (JAMAIS login, password_hash, failed_attempts, locked_until)
         merged_counts["dim_analyst"] = sync_dim_analyst(spark, conn, mart_dir=mart_dir, watermarks=watermarks)
@@ -399,11 +399,10 @@ def sync_app_mart(
                 conn,
                 """
                 SELECT a.alert_id, a.transaction_id, a.customer_pseudo_id, a.type, a.amount,
-                       a.score, a.decision, a.status, a.priority, an.analyst_id,
+                       a.score, a.decision, a.status, a.priority, resolve_analyst_id(a.analyst) AS analyst_id,
                        a.verdict, a.verdict_at, a.model_version, a.settings_version,
                        a.escalated, a.produced_at, a.scored_at, a.created_at, a.updated_at
                 FROM alerts a
-                LEFT JOIN analysts an ON an.login = a.analyst
                 WHERE a.updated_at > %s
                 ORDER BY a.alert_id ASC;
                 """,
@@ -414,11 +413,10 @@ def sync_app_mart(
                 conn,
                 """
                 SELECT a.alert_id, a.transaction_id, a.customer_pseudo_id, a.type, a.amount,
-                       a.score, a.decision, a.status, a.priority, an.analyst_id,
+                       a.score, a.decision, a.status, a.priority, resolve_analyst_id(a.analyst) AS analyst_id,
                        a.verdict, a.verdict_at, a.model_version, a.settings_version,
                        a.escalated, a.produced_at, a.scored_at, a.created_at, a.updated_at
                 FROM alerts a
-                LEFT JOIN analysts an ON an.login = a.analyst
                 ORDER BY a.alert_id ASC;
                 """,
             )
@@ -439,9 +437,8 @@ def sync_app_mart(
             conn,
             """
             SELECT e.event_id, e.alert_id, e.old_status, e.new_status,
-                   an.analyst_id, e.source, e.created_at
+                   resolve_analyst_id(e.analyst) AS analyst_id, e.source, e.created_at
             FROM alert_events e
-            LEFT JOIN analysts an ON an.login = e.analyst
             WHERE e.event_id > %s
             ORDER BY e.event_id ASC;
             """,

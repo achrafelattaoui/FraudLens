@@ -29,7 +29,7 @@ def on_task_failure_callback(context):
     err_msg = f"[{dag_id}.{task_id}] {str(exc)[:500]}"
 
     try:
-        with get_connection(autocommit=True) as conn:
+        with get_connection(autocommit=True, role="batch") as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

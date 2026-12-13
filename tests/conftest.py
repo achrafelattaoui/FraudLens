@@ -82,9 +82,13 @@ def migrated_conn(pg_schema_conn):
 @pytest.fixture(autouse=True)
 def cleanup_slow_test_tmp(request):
     """Nettoie les répertoires temporaires créés par les tests lents (@pytest.mark.slow)."""
+    tmp_dir = (
+        request.getfixturevalue("tmp_path")
+        if (request.node.get_closest_marker("slow") and "tmp_path" in request.fixturenames)
+        else None
+    )
     yield
-    if request.node.get_closest_marker("slow") and "tmp_path" in request.fixturenames:
-        tmp_dir = request.getfixturevalue("tmp_path")
+    if tmp_dir is not None and tmp_dir.exists():
         for child in list(tmp_dir.iterdir()):
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Script unifié de démonstration FraudLens :
     - Vérifie >= 8 Go libres sur C: et affiche la mémoire RAM disponible (refus sinon).
@@ -117,7 +117,7 @@ try {
     $deadline = (Get-Date).AddSeconds($WaitAlertsTimeoutSec)
     while ((Get-Date) -lt $deadline) {
         $rawCnt = & $PythonBin -c "from dotenv import load_dotenv; load_dotenv(); from src.common.db import get_connection
-with get_connection() as c:
+with get_connection(role='scoring') as c:
     print(c.execute('SELECT COUNT(*) AS n FROM alerts').fetchone()['n'])"
         if ($LASTEXITCODE -eq 0 -and [int]($rawCnt.Trim()) -gt 0) {
             $alertCount = [int]($rawCnt.Trim())

@@ -109,5 +109,7 @@ def test_pipeline_metrics_table_and_grafana_provisioning_have_no_secrets(migrate
         assert "fraudlens_dev_password" not in text
         assert "JWT_SECRET" not in text
     assert "modèle non testé" in sup_text
-    assert "${POSTGRES_PASSWORD}" in ds_text
+    assert "${GRAFANA_PG_USER}" in ds_text
+    assert "${GRAFANA_PG_PASSWORD}" in ds_text
+    assert "${POSTGRES_PASSWORD}" not in ds_text
     assert callable(insert_pipeline_metric_safely)

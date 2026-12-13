@@ -125,7 +125,7 @@ def check_batch(
 
     # 5. PostgreSQL batch_runs
     try:
-        with get_connection(dbname=dbname) as conn:
+        with get_connection(dbname=dbname, role="batch") as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT step_name, COUNT(*) AS cnt FROM batch_runs WHERE status = 'success' GROUP BY step_name"

@@ -53,7 +53,7 @@ def check_app_mart(
     print("CONTROLE DU DATA MART APPLICATIF (POSTGRESQL vs DELTA LAKE)")
     print("=" * 90)
 
-    with get_connection(dbname=dbname, search_path=search_path) as conn:
+    with get_connection(dbname=dbname, search_path=search_path, role="batch") as conn:
         with conn.cursor() as cur:
             for delta_tbl, pg_tbl in APP_MART_TABLE_MAPPING:
                 cur.execute(f"SELECT COUNT(*) AS cnt FROM {pg_tbl};")

@@ -370,7 +370,7 @@ def check_scores(
             from src.common.db import get_connection
             tx_ids = scores_pdf["transaction_id"].dropna().astype(str).tolist()
             if tx_ids:
-                with get_connection() as conn:
+                with get_connection(role="scoring") as conn:
                     with conn.cursor() as cur:
                         cur.execute(
                             "SELECT transaction_id, created_at FROM alerts WHERE transaction_id = ANY(%s)",

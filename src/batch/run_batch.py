@@ -68,7 +68,7 @@ def log_batch_run_start(step_name: str, dbname: Optional[str] = None, conn=None)
 
         if conn is not None:
             return _exec(conn)
-        with get_connection(dbname=dbname) as c:
+        with get_connection(dbname=dbname, role="batch") as c:
             return _exec(c)
     except Exception as exc:
         logger.warning("Impossible de journaliser le démarrage de '%s' dans batch_runs : %s", step_name, exc)
@@ -107,7 +107,7 @@ def log_batch_run_end(
         if conn is not None:
             _exec(conn)
             return
-        with get_connection(dbname=dbname) as c:
+        with get_connection(dbname=dbname, role="batch") as c:
             _exec(c)
     except Exception as exc:
         logger.warning("Impossible de mettre à jour batch_runs (run_id=%s) : %s", run_id, exc)
@@ -116,7 +116,7 @@ def log_batch_run_end(
 def _resolve_thresholds(bundle: Dict[str, Any], dbname: Optional[str] = None) -> Dict[str, Any]:
     """Lit les seuils actifs dans model_settings avec repli sur les tags MLflow."""
     def _loader():
-        with get_connection(dbname=dbname) as conn:
+        with get_connection(dbname=dbname, role="batch") as conn:
             return get_active_settings(conn)
 
     low, high, sv, src = resolve_active_thresholds(bundle, settings_loader=_loader)
@@ -352,7 +352,7 @@ def _load_analyst_verdicts(dbname: Optional[str] = None) -> Dict[int, int]:
     """Charge les verdicts simulés des analystes depuis PostgreSQL (alerts.decision)."""
     verdicts: Dict[int, int] = {}
     try:
-        with get_connection(dbname=dbname) as conn:
+        with get_connection(dbname=dbname, role="batch") as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT transaction_id, decision FROM alerts WHERE decision IN ('confirmed_fraud', 'false_positive')"

@@ -89,7 +89,7 @@ ALERT_SOURCE_COLUMNS = [
 
 def _load_settings_from_postgres() -> Optional[Dict[str, Any]]:
     """Lit la dernière version des seuils dans model_settings (PostgreSQL)."""
-    with get_connection() as conn:
+    with get_connection(role="scoring") as conn:
         return alert_service.get_active_settings(conn)
 
 
@@ -140,7 +140,7 @@ def insert_alerts_safely(out_pdf: pd.DataFrame, batch_id: int, source: str = "sc
         return 0
     records = candidates[ALERT_SOURCE_COLUMNS].to_dict("records")
     try:
-        with get_connection() as conn:
+        with get_connection(role="scoring") as conn:
             return alert_service.insert_alerts(conn, records, source=source)
     except Exception as exc:
         first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
@@ -193,7 +193,7 @@ def compute_kafka_lag(
 def insert_pipeline_metric_safely(metric_row: Dict[str, Any]) -> None:
     """Enregistre les métriques du micro-lot dans pipeline_metrics sans jamais interrompre le scoring."""
     try:
-        with get_connection(autocommit=True) as conn:
+        with get_connection(autocommit=True, role="scoring") as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

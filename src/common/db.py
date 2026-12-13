@@ -33,12 +33,38 @@ def get_dev_dbname() -> str:
     return dbname
 
 
-def get_postgres_conninfo(dbname: Optional[str] = None) -> str:
+_ROLE_ENV_MAP = {
+    "scoring": ("SCORING_PG_USER", "SCORING_PG_PASSWORD"),
+    "api": ("API_PG_USER", "API_PG_PASSWORD"),
+    "batch": ("BATCH_PG_USER", "BATCH_PG_PASSWORD"),
+    "grafana": ("GRAFANA_PG_USER", "GRAFANA_PG_PASSWORD"),
+    "cdc": ("CDC_PG_USER", "CDC_PG_PASSWORD"),
+}
+
+
+def get_postgres_conninfo(
+    dbname: Optional[str] = None,
+    *,
+    role: Optional[str] = None,
+) -> str:
     """Construit la chaîne de connexion PostgreSQL depuis les variables d'environnement."""
     load_dotenv()
 
-    user = os.getenv("POSTGRES_USER")
-    password = os.getenv("POSTGRES_PASSWORD")
+    user = None
+    password = None
+    if role and role != "owner":
+        if role not in _ROLE_ENV_MAP:
+            raise ValueError(f"Rôle PostgreSQL inconnu : {role!r}")
+        u_var, p_var = _ROLE_ENV_MAP[role]
+        cand_u = (os.getenv(u_var) or "").strip()
+        cand_p = (os.getenv(p_var) or "").strip()
+        if cand_u and cand_p and not cand_p.startswith("CHANGE_ME_"):
+            user, password = cand_u, cand_p
+
+    if not user or not password:
+        user = os.getenv("POSTGRES_USER")
+        password = os.getenv("POSTGRES_PASSWORD")
+
     target_db = dbname or os.getenv("POSTGRES_DB")
     host = os.getenv("POSTGRES_HOST")
     port = os.getenv("POSTGRES_PORT")
@@ -76,9 +102,10 @@ def get_connection(
     autocommit: bool = False,
     row_factory=dict_row,
     search_path: Optional[str] = None,
+    role: Optional[str] = None,
 ) -> Iterator[psycopg.Connection]:
     """Ouvre une connexion psycopg v3 vers PostgreSQL et la ferme proprement."""
-    conninfo = get_postgres_conninfo(dbname=dbname)
+    conninfo = get_postgres_conninfo(dbname=dbname, role=role)
     conn = psycopg.connect(conninfo, autocommit=autocommit, row_factory=row_factory)
     try:
         if search_path:

@@ -111,9 +111,24 @@ def write_dataframe_to_pg_table(
 
     with conn.transaction():
         with conn.cursor() as cur:
-            cur.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {};").format(sql.Identifier(schema_name)))
-            cur.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE;").format(fq_table))
-            cur.execute(sql.SQL("CREATE TABLE {} ({});").format(fq_table, col_defs))
+            cur.execute(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = %s AND table_name = %s
+                ORDER BY ordinal_position;
+                """,
+                (schema_name, table_name),
+            )
+            existing_cols = [r["column_name"] for r in cur.fetchall()]
+            if existing_cols == cols:
+                cur.execute(sql.SQL("DELETE FROM {};").format(fq_table))
+            else:
+                cur.execute("SELECT 1 FROM information_schema.schemata WHERE schema_name = %s;", (schema_name,))
+                if cur.fetchone() is None:
+                    cur.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {};").format(sql.Identifier(schema_name)))
+                cur.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE;").format(fq_table))
+                cur.execute(sql.SQL("CREATE TABLE {} ({});").format(fq_table, col_defs))
             if records:
                 insert_stmt = sql.SQL("INSERT INTO {} ({}) VALUES ({});").format(
                     fq_table, col_idents, placeholders
@@ -216,7 +231,7 @@ def export_mart_to_postgres(
     table_sources.append(("model_performance", perf_path))
 
     counts: Dict[str, int] = {}
-    with get_connection(dbname=dbname, autocommit=True) as conn:
+    with get_connection(dbname=dbname, autocommit=True, role="batch") as conn:
         for tbl_name, path in table_sources:
             if tbl_name in preloaded:
                 pdf = preloaded[tbl_name]

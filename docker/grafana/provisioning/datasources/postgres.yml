@@ -6,7 +6,7 @@ datasources:
     uid: fraudlens-postgres-ds
     access: proxy
     url: postgres:5432
-    user: ${POSTGRES_USER}
+    user: ${GRAFANA_PG_USER}
     isDefault: true
     editable: false
     jsonData:
@@ -15,4 +15,4 @@ datasources:
       postgresVersion: 1600
       timescaledb: false
     secureJsonData:
-      password: ${POSTGRES_PASSWORD}
+      password: ${GRAFANA_PG_PASSWORD}

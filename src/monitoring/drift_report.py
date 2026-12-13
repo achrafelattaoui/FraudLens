@@ -218,7 +218,7 @@ def run_drift_monitoring(
         mlflow_run_id = run.info.run_id
 
     notify_admins = bool(summary["dataset_drift"] or summary["score_drift"])
-    with get_connection(dbname=dbname) as conn:
+    with get_connection(dbname=dbname, role="batch") as conn:
         db_res = service.record_drift_report_with_notifications(
             conn,
             window_label=win_label,

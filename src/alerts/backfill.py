@@ -47,7 +47,7 @@ def run_backfill(scores_path: str, model_alias: str = None) -> int:
     pdf = candidates.toPandas()
     logger.info("Transactions candidates (vérifier / bloquer simulé) dans %s : %d", scores_path, len(pdf))
 
-    with get_connection() as conn:
+    with get_connection(role="scoring") as conn:
         before = service.count_alerts(conn)
         created = service.insert_alerts(conn, pdf.to_dict("records"), source="backfill")
         after = service.count_alerts(conn)
