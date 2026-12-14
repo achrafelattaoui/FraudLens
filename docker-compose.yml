@@ -309,6 +309,33 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  auth:
+    <<: *runtime-common
+    container_name: fraudlens-auth
+    hostname: auth
+    profiles: [ "app", "all" ]
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      <<: *runtime-common-env
+      POSTGRES_USER: ${AUTH_PG_USER}
+      POSTGRES_PASSWORD: ${AUTH_PG_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-30}
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      FRAUDLENS_UI_ORIGIN: ${FRAUDLENS_UI_ORIGIN:-http://127.0.0.1:8501}
+    command: [ "uvicorn", "src.auth.app:get_auth_app", "--factory", "--host", "0.0.0.0", "--port", "8001" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8001/health >/dev/null || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
   api:
     <<: *runtime-common
     build:
@@ -329,6 +356,8 @@ services:
       ERASURE_HMAC_KEY: ${ERASURE_HMAC_KEY}
       ENVIRONMENT: ${ENVIRONMENT:-dev}
       FRAUDLENS_UI_ORIGIN: ${FRAUDLENS_UI_ORIGIN:-http://127.0.0.1:8501}
+      FRAUDLENS_AUTH_URL: http://auth:8001
+      AUTH_HEALTH_URL: http://auth:8001/health
       GRAFANA_URL: ${GRAFANA_URL:-http://127.0.0.1:3000}
       AIRFLOW_WEBSERVER_URL: ${AIRFLOW_WEBSERVER_URL:-http://127.0.0.1:8080}
       SUPERSET_URL: ${SUPERSET_URL:-}
@@ -370,10 +399,13 @@ services:
     environment:
       PYTHONPATH: /app
       FRAUDLENS_API_URL: http://api:8000
+      FRAUDLENS_AUTH_URL: http://auth:8001
     volumes:
       - ./src:/app/src:ro
       - ./.streamlit:/app/.streamlit:ro
     depends_on:
+      auth:
+        condition: service_healthy
       api:
         condition: service_healthy
     networks:

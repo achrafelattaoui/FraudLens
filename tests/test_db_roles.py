@@ -75,14 +75,43 @@ def test_scoring_role_least_privilege_and_no_analysts_access(roles_migrated_conn
         _expect_denied(sc, "CREATE TABLE illegal_tbl (id INT);")
 
 
+def test_auth_role_exclusive_access_to_analysts_and_api_denied_secrets(roles_migrated_conn):
+    """Seul fraudlens_auth lit password_hash/failed_attempts/locked_until et modifie analysts ; fraudlens_api en est privé."""
+    owner_conn, schema_name, dbname = roles_migrated_conn
+    with get_connection(dbname=dbname, search_path=schema_name, role="auth") as authc:
+        created = service.create_user(authc, login="auth_only_user", role="analyst", password="StrongPassword#123")
+        assert created["login"] == "auth_only_user"
+        auth_res = service.authenticate_user(authc, login="auth_only_user", password="StrongPassword#123")
+        assert auth_res["analyst_id"] == created["analyst_id"]
+        service.log_access(authc, analyst_id=created["analyst_id"], action="login", resource="auth", result="autorisé")
+
+        _expect_denied(authc, "SELECT COUNT(*) FROM alerts;")
+        _expect_denied(authc, "SELECT COUNT(*) FROM escalations;")
+        _expect_denied(authc, "SELECT COUNT(*) FROM model_settings;")
+        _expect_denied(authc, "DELETE FROM access_log;")
+        _expect_denied(authc, "CREATE TABLE auth_illegal (id INT);")
+
+    with get_connection(dbname=dbname, search_path=schema_name, role="api") as ac:
+        user_safe = service.get_user_by_id(ac, created["analyst_id"])
+        assert user_safe is not None and user_safe["login"] == "auth_only_user"
+        _expect_denied(ac, "SELECT password_hash FROM analysts;")
+        _expect_denied(ac, "SELECT failed_attempts FROM analysts;")
+        _expect_denied(ac, "SELECT locked_until FROM analysts;")
+        _expect_denied(ac, "SELECT * FROM analysts;")
+        _expect_denied(ac, "INSERT INTO analysts (login, role, password_hash) VALUES ('x', 'analyst', 'h');")
+        _expect_denied(ac, "UPDATE analysts SET role = 'admin';")
+
+
 def test_api_role_cannot_update_or_delete_audit_events_or_run_ddl(roles_migrated_conn):
-    """Le rôle api gère le workflow opérationnel mais ne peut ni UPDATE/DELETE alert_events ni faire de DDL."""
-    _, schema_name, dbname = roles_migrated_conn
+    """Le rôle api gère le workflow opérationnel mais ne peut ni modifier analysts ni UPDATE/DELETE alert_events."""
+    owner_conn, schema_name, dbname = roles_migrated_conn
+    created = service.create_user(owner_conn, login="api_test_analyst", role="analyst", password="StrongPassword#123")
+    assert created["login"] == "api_test_analyst"
+
     with get_connection(dbname=dbname, search_path=schema_name, role="api") as ac:
         with ac.cursor() as cur:
             cur.execute("SELECT version FROM model_settings;")
-        created = service.create_user(ac, login="api_test_analyst", role="analyst", password="StrongPassword#123")
-        assert created["login"] == "api_test_analyst"
+        assert service.get_user_by_id(ac, created["analyst_id"])["login"] == "api_test_analyst"
 
         service.insert_alerts(
             ac,
@@ -180,7 +209,7 @@ def test_role_table_grants_matrix_in_information_schema(roles_migrated_conn):
             SELECT grantee, table_name, STRING_AGG(privilege_type, ',' ORDER BY privilege_type) AS privs
             FROM information_schema.role_table_grants
             WHERE table_schema = %s
-              AND grantee IN ('fraudlens_scoring', 'fraudlens_api', 'fraudlens_batch', 'fraudlens_grafana')
+              AND grantee IN ('fraudlens_auth', 'fraudlens_scoring', 'fraudlens_api', 'fraudlens_batch', 'fraudlens_grafana')
             GROUP BY grantee, table_name
             ORDER BY grantee, table_name;
             """,
@@ -188,6 +217,10 @@ def test_role_table_grants_matrix_in_information_schema(roles_migrated_conn):
         )
         matrix = {(r["grantee"], r["table_name"]): r["privs"] for r in cur.fetchall()}
 
+    assert matrix[("fraudlens_auth", "analysts")] == "INSERT,SELECT,UPDATE"
+    assert matrix[("fraudlens_auth", "access_log")] == "INSERT,SELECT"
+    assert ("fraudlens_auth", "alerts") not in matrix
+    assert ("fraudlens_api", "analysts") not in matrix  # SELECT au niveau colonne uniquement (sans password_hash)
     assert matrix[("fraudlens_scoring", "alerts")] == "INSERT,SELECT"
     assert matrix[("fraudlens_scoring", "alert_events")] == "INSERT"
     assert ("fraudlens_scoring", "analysts") not in matrix

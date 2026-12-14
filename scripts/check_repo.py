@@ -32,6 +32,7 @@ def main() -> int:
         "src/alerts/service.py",
         "src/alerts/explain.py",
         "src/api/app.py",
+        "src/auth/app.py",
         "src/ui/app.py",
         "src/streaming/scoring_job.py",
         "src/streaming/cdc_bronze_job.py",
@@ -121,7 +122,7 @@ def main() -> int:
     print("\n[4/9] Absence d'occurrence résiduelle de l'ancien nom hors historique...")
     tracked_files = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
     needle = "red" + "flag"
-    redflag_hits = []
+    legacy_hits = []
     for f in tracked_files:
         if f == "scripts/rename_mlflow.py":
             continue
@@ -131,10 +132,10 @@ def main() -> int:
         txt = p.read_text(encoding="utf-8", errors="ignore")
         for idx, line in enumerate(txt.splitlines(), 1):
             if needle in line.lower():
-                redflag_hits.append(f"{f}:{idx}")
-    if redflag_hits:
-        errs.append(f"Occurrences {needle} résiduelles : {redflag_hits}")
-        print(f"  [ÉCHEC] Occurrences trouvées : {redflag_hits}")
+                legacy_hits.append(f"{f}:{idx}")
+    if legacy_hits:
+        errs.append(f"Occurrences {needle} résiduelles : {legacy_hits}")
+        print(f"  [ÉCHEC] Occurrences trouvées : {legacy_hits}")
     else:
         print("  [OK] 0 occurrence résiduelle hors historique.")
 

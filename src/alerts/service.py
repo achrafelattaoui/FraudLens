@@ -484,12 +484,11 @@ def create_user(
 
 
 def get_user_by_id(conn, analyst_id: int) -> Optional[Dict[str, Any]]:
-    """Retourne un utilisateur sans son condensat de mot de passe."""
+    """Retourne les colonnes non secrètes d'un utilisateur (compatible avec fraudlens_api et fraudlens_auth)."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT analyst_id, login, role, active, must_change_password,
-                   failed_attempts, locked_until, created_at
+            SELECT analyst_id, login, role, active, must_change_password, created_at
             FROM analysts WHERE analyst_id = %s;
             """,
             (int(analyst_id),),

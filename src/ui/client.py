@@ -1,6 +1,7 @@
 """Client HTTP et constantes d'interface pour Streamlit (aucune logique métier).
 
-Tous les appels passent par l'API FastAPI (FRAUDLENS_API_URL).
+Les appels d'authentification et comptes passent par le microservice Auth
+(FRAUDLENS_AUTH_URL) et les appels métier par l'API FastAPI (FRAUDLENS_API_URL).
 """
 
 import os
@@ -12,6 +13,32 @@ import requests
 def get_api_base_url() -> str:
     """Retourne l'URL de base de l'API FastAPI depuis l'environnement."""
     return os.getenv("FRAUDLENS_API_URL", "http://127.0.0.1:8000").rstrip("/")
+
+
+def get_auth_base_url() -> str:
+    """Retourne l'URL de base du microservice d'authentification depuis l'environnement."""
+    return os.getenv("FRAUDLENS_AUTH_URL", "http://127.0.0.1:8001").rstrip("/")
+
+
+def auth_request(
+    method: str,
+    path: str,
+    *,
+    token: Optional[str] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: float = 15.0,
+) -> Dict[str, Any]:
+    """Exécute un appel HTTP vers le microservice Auth avec gestion 401/403."""
+    return api_request(
+        method,
+        path,
+        token=token,
+        json_body=json_body,
+        params=params,
+        base_url=get_auth_base_url(),
+        timeout=timeout,
+    )
 
 
 class ApiSessionExpiredError(Exception):

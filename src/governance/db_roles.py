@@ -18,6 +18,7 @@ from psycopg import sql
 from src.common.db import get_connection, validate_identifier
 
 ROLE_ENV_SPECS: Dict[str, Tuple[str, str, str, str]] = {
+    "auth": ("AUTH_PG_USER", "fraudlens_auth", "AUTH_PG_PASSWORD", "CHANGE_ME_AUTH_PG_PASSWORD"),
     "scoring": ("SCORING_PG_USER", "fraudlens_scoring", "SCORING_PG_PASSWORD", "CHANGE_ME_SCORING_PG_PASSWORD"),
     "api": ("API_PG_USER", "fraudlens_api", "API_PG_PASSWORD", "CHANGE_ME_API_PG_PASSWORD"),
     "batch": ("BATCH_PG_USER", "fraudlens_batch", "BATCH_PG_PASSWORD", "CHANGE_ME_BATCH_PG_PASSWORD"),
@@ -114,12 +115,13 @@ def apply_role_passwords_and_grants(
             # Assure les droits à jour sur le schéma mart (même après un export ultérieur)
             cur.execute("SELECT 1 FROM information_schema.schemata WHERE schema_name = %s;", (mart_schema,))
             if cur.fetchone() is not None:
+                auth_u = role_creds["auth"][0]
                 scoring_u = role_creds["scoring"][0]
                 api_u = role_creds["api"][0]
                 batch_u = role_creds["batch"][0]
                 grafana_u = role_creds["grafana"][0]
                 cur.execute(sql.SQL("REVOKE CREATE ON SCHEMA {} FROM PUBLIC;").format(sql.Identifier(mart_schema)))
-                for u in (scoring_u, api_u, batch_u, grafana_u):
+                for u in (auth_u, scoring_u, api_u, batch_u, grafana_u):
                     cur.execute(sql.SQL("REVOKE ALL ON SCHEMA {} FROM {};").format(sql.Identifier(mart_schema), sql.Identifier(u)))
                     cur.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM {};").format(sql.Identifier(mart_schema), sql.Identifier(u)))
                 cur.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}, {}, {};").format(

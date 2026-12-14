@@ -34,6 +34,7 @@ def get_dev_dbname() -> str:
 
 
 _ROLE_ENV_MAP = {
+    "auth": ("AUTH_PG_USER", "AUTH_PG_PASSWORD"),
     "scoring": ("SCORING_PG_USER", "SCORING_PG_PASSWORD"),
     "api": ("API_PG_USER", "API_PG_PASSWORD"),
     "batch": ("BATCH_PG_USER", "BATCH_PG_PASSWORD"),

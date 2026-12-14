@@ -27,9 +27,7 @@ from pydantic import BaseModel, Field
 from src.alerts import service
 from src.alerts.explain import compute_xgboost_explanations
 from src.api.security import (
-    create_access_token,
     decode_access_token,
-    get_jwt_expire_minutes,
     get_jwt_secret,
 )
 from src.common.db import get_connection
@@ -47,16 +45,6 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 # --- Schémas Pydantic --------------------------------------------------------
-class LoginRequest(BaseModel):
-    login: str
-    password: str
-
-
-class ChangePasswordRequest(BaseModel):
-    current_password: Optional[str] = None
-    new_password: str = Field(..., min_length=12)
-
-
 class CommentRequest(BaseModel):
     comment: Optional[str] = None
 
@@ -72,19 +60,6 @@ class EscalateRequest(BaseModel):
 class ReassignRequest(BaseModel):
     analyst: str = Field(..., min_length=1)
     comment: Optional[str] = None
-
-
-class CreateUserRequest(BaseModel):
-    login: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=12)
-    role: str = Field(..., pattern="^(analyst|admin)$")
-    must_change_password: bool = True
-
-
-class UpdateUserRequest(BaseModel):
-    active: Optional[bool] = None
-    role: Optional[str] = Field(default=None, pattern="^(analyst|admin)$")
-    reset_password: Optional[str] = Field(default=None, min_length=12)
 
 
 class HandleEscalationRequest(BaseModel):
@@ -222,9 +197,8 @@ def create_app(
     erase_fn: Optional[Callable[[str, str], Dict[str, Any]]] = None,
     system_probe_fn: Optional[Callable[[], List[Dict[str, Any]]]] = None,
 ) -> FastAPI:
-    """Construit l'application FastAPI FraudLens après validation stricte de JWT_SECRET."""
+    """Construit l'application FastAPI métier FraudLens après validation stricte de JWT_SECRET."""
     jwt_secret = get_jwt_secret()
-    jwt_expire_minutes = get_jwt_expire_minutes()
 
     if model_info_fn is None and model_try_fn is None:
         load_registered_model_bundle(
@@ -319,55 +293,6 @@ def create_app(
             )
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès réservé à l'administrateur.")
         return user
-
-    # --- Authentification ----------------------------------------------------
-    @app.post("/auth/login")
-    def login(body: LoginRequest, conn=Depends(get_db)):
-        try:
-            user = service.authenticate_user(conn, login=body.login, password=body.password)
-        except service.AccountLockedError as exc:
-            _safe_log(conn, analyst_id=None, action="login", resource=f"user:{body.login}", result="refusé")
-            raise HTTPException(status_code=status.HTTP_423_LOCKED, detail=str(exc))
-        except service.AccountDisabledError as exc:
-            _safe_log(conn, analyst_id=None, action="login", resource=f"user:{body.login}", result="refusé")
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
-        except service.AuthenticationError as exc:
-            _safe_log(conn, analyst_id=None, action="login", resource=f"user:{body.login}", result="refusé")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
-
-        token = create_access_token(user, secret=jwt_secret, expire_minutes=jwt_expire_minutes)
-        _safe_log(conn, analyst_id=user["analyst_id"], action="login", resource=f"user:{user['analyst_id']}", result="autorisé")
-        return {"access_token": token, "token_type": "bearer", "user": user}
-
-    @app.post("/auth/change-password")
-    def change_password(
-        body: ChangePasswordRequest,
-        user: Dict[str, Any] = Depends(get_current_user),
-        conn=Depends(get_db),
-    ):
-        try:
-            updated = service.change_user_password(
-                conn,
-                analyst_id=user["analyst_id"],
-                current_password=body.current_password,
-                new_password=body.new_password,
-                require_current=not bool(user["must_change_password"]),
-            )
-        except (service.AuthenticationError, ValueError) as exc:
-            _safe_log(conn, analyst_id=user["analyst_id"], action="change_password", resource="auth", result="refusé")
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        _safe_log(conn, analyst_id=user["analyst_id"], action="change_password", resource="auth", result="autorisé")
-        return {"user": updated}
-
-    @app.get("/auth/me")
-    def me(user: Dict[str, Any] = Depends(get_current_user)):
-        return {
-            "analyst_id": user["analyst_id"],
-            "login": user["login"],
-            "role": user["role"],
-            "active": user["active"],
-            "must_change_password": user["must_change_password"],
-        }
 
     # --- Routes Analyste & Partagées ----------------------------------------
     @app.get("/alerts")
@@ -593,53 +518,6 @@ def create_app(
         logs = service.list_access_logs(conn, limit=limit)
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_access_log", resource="audit:access_log", result="autorisé")
         return {"logs": logs}
-
-    @app.get("/admin/users")
-    def admin_list_users_route(admin: Dict[str, Any] = Depends(require_admin), conn=Depends(get_db)):
-        users = service.list_users(conn)
-        _safe_log(conn, analyst_id=admin["analyst_id"], action="list_users", resource="admin:users", result="autorisé")
-        return {"users": users}
-
-    @app.post("/admin/users", status_code=status.HTTP_201_CREATED)
-    def admin_create_user_route(
-        body: CreateUserRequest,
-        admin: Dict[str, Any] = Depends(require_admin),
-        conn=Depends(get_db),
-    ):
-        try:
-            created = service.create_user(
-                conn,
-                login=body.login,
-                password=body.password,
-                role=body.role,
-                must_change_password=body.must_change_password,
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        _safe_log(conn, analyst_id=admin["analyst_id"], action="create_user", resource=f"user:{created['analyst_id']}", result="autorisé")
-        return created
-
-    @app.patch("/admin/users/{target_id}")
-    def admin_update_user_route(
-        target_id: int,
-        body: UpdateUserRequest,
-        admin: Dict[str, Any] = Depends(require_admin),
-        conn=Depends(get_db),
-    ):
-        try:
-            updated = service.update_user_admin(
-                conn,
-                target_analyst_id=target_id,
-                active=body.active,
-                role=body.role,
-                reset_password=body.reset_password,
-            )
-        except service.AlertNotFoundError as exc:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        _safe_log(conn, analyst_id=admin["analyst_id"], action="update_user", resource=f"user:{target_id}", result="autorisé")
-        return updated
 
     @app.get("/admin/escalations")
     def admin_list_escalations_route(
@@ -901,8 +779,13 @@ def create_app(
         except Exception as exc:
             probes.append({"service": "Kafka", "status": "indisponible", "detail": f"{type(exc).__name__}"})
 
-        # 2. HTTP microservices (Airflow, Connect, Grafana)
+        # 2. HTTP microservices (Auth, Airflow, Connect, Grafana)
         http_targets = [
+            (
+                "Auth",
+                os.getenv("AUTH_HEALTH_URL")
+                or f"{os.getenv('FRAUDLENS_AUTH_URL', 'http://127.0.0.1:8001').rstrip('/')}/health",
+            ),
             (
                 "Airflow",
                 os.getenv("AIRFLOW_HEALTH_URL")

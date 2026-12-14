@@ -16,7 +16,7 @@
 
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("up", "down", "logs", "ps", "api", "ui")]
+    [ValidateSet("up", "down", "logs", "ps", "auth", "api", "ui")]
     [string]$Command,
 
     [Parameter(Position = 1)]
@@ -59,6 +59,9 @@ try {
             } else {
                 docker compose logs -f $Target
             }
+        }
+        "auth" {
+            & $PythonBin -m uvicorn src.auth.app:get_auth_app --factory --host 127.0.0.1 --port 8001
         }
         "api" {
             & $PythonBin -m uvicorn src.api.app:get_app --factory --host 127.0.0.1 --port 8000

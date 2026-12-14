@@ -1,8 +1,8 @@
 """Interface utilisateur Streamlit FraudLens (`python -m streamlit run src/ui/app.py`).
 
-Aucune logique métier ni accès direct à la base : tous les appels passent par
-l'API FastAPI (`FRAUDLENS_API_URL`). Le jeton JWT est conservé uniquement en
-session (`st.session_state`), jamais dans l'URL.
+Aucune logique métier ni accès direct à la base : l'authentification passe par
+`FRAUDLENS_AUTH_URL` et les appels métier par `FRAUDLENS_API_URL`.
+Le jeton JWT est conservé uniquement en session (`st.session_state`), jamais dans l'URL.
 """
 
 from typing import Any, Dict, List, Optional
@@ -35,10 +35,14 @@ def _call_api(
     *,
     json_body: Optional[Dict[str, Any]] = None,
     params: Optional[Dict[str, Any]] = None,
+    base_url: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     token = st.session_state.get("auth_token")
     try:
-        return ui_client.api_request(method, path, token=token, json_body=json_body, params=params)
+        kwargs: Dict[str, Any] = {"token": token, "json_body": json_body, "params": params}
+        if base_url is not None:
+            kwargs["base_url"] = base_url
+        return ui_client.api_request(method, path, **kwargs)
     except ApiSessionExpiredError as exc:
         _clear_session(f"Session expirée : {exc}")
         st.rerun()
@@ -51,6 +55,16 @@ def _call_api(
     except Exception as exc:
         st.error(f"API indisponible : {exc}")
         return None
+
+
+def _call_auth(
+    method: str,
+    path: str,
+    *,
+    json_body: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    return _call_api(method, path, json_body=json_body, params=params, base_url=ui_client.get_auth_base_url())
 
 
 def _render_login_page() -> None:
@@ -69,6 +83,7 @@ def _render_login_page() -> None:
                 "POST",
                 "/auth/login",
                 json_body={"login": login, "password": password},
+                base_url=ui_client.get_auth_base_url(),
             )
             st.session_state["auth_token"] = data["access_token"]
             st.session_state["auth_user"] = data["user"]
@@ -91,7 +106,7 @@ def _render_force_password_change() -> None:
         if new_pw != confirm_pw:
             st.error("Les deux mots de passe ne correspondent pas.")
             return
-        res = _call_api("POST", "/auth/change-password", json_body={"new_password": new_pw})
+        res = _call_auth("POST", "/auth/change-password", json_body={"new_password": new_pw})
         if res:
             st.session_state["auth_user"] = res["user"]
             st.success("Mot de passe mis à jour.")
@@ -327,7 +342,7 @@ def page_admin_users() -> None:
     if not _guard_admin():
         return
     st.header("Gestion des utilisateurs")
-    data = _call_api("GET", "/admin/users")
+    data = _call_auth("GET", "/admin/users")
     if data:
         st.dataframe(pd.DataFrame(data.get("users", [])), use_container_width=True, hide_index=True)
 
@@ -338,7 +353,7 @@ def page_admin_users() -> None:
         new_role = st.selectbox("Rôle", ["analyst", "admin"])
         must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
         if st.form_submit_button("Créer l'utilisateur", type="primary"):
-            res = _call_api(
+            res = _call_auth(
                 "POST",
                 "/admin/users",
                 json_body={
@@ -368,7 +383,7 @@ def page_admin_users() -> None:
                 if reset_pw:
                     payload["reset_password"] = reset_pw
                 if payload:
-                    res = _call_api("PATCH", f"/admin/users/{target_id}", json_body=payload)
+                    res = _call_auth("PATCH", f"/admin/users/{target_id}", json_body=payload)
                     if res:
                         st.success("Compte mis à jour.")
                         st.rerun()
@@ -872,7 +887,7 @@ def page_account() -> None:
             if new_pw != confirm_pw:
                 st.error("Les deux mots de passe ne correspondent pas.")
             else:
-                res = _call_api(
+                res = _call_auth(
                     "POST",
                     "/auth/change-password",
                     json_body={"current_password": cur_pw, "new_password": new_pw},

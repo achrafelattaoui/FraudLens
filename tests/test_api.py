@@ -14,11 +14,12 @@ import pytest
 from src.alerts import service
 from src.api.app import ModelTryRequest, create_app
 from src.api.security import EXAMPLE_JWT_SECRET, JWT_ALGORITHM
+from src.auth.app import create_auth_app
 
 
 @pytest.fixture()
 def api_env(monkeypatch, migrated_conn):
-    """Configure un secret JWT de test et retourne (client, conn, secret)."""
+    """Configure un secret JWT partagé et retourne (api_client, conn, secret) avec auth_client attaché."""
     test_secret = "test_only_jwt_secret_key_9f8e7d6c5b4a3210"
     monkeypatch.setenv("JWT_SECRET", test_secret)
     monkeypatch.setenv("JWT_EXPIRE_MINUTES", "30")
@@ -41,7 +42,10 @@ def api_env(monkeypatch, migrated_conn):
         model_info_fn=_mock_info,
         model_try_fn=_mock_try,
     )
-    return TestClient(app), migrated_conn, test_secret
+    auth_app = create_auth_app(conn_factory=lambda: migrated_conn)
+    client = TestClient(app)
+    client.auth_client = TestClient(auth_app)
+    return client, migrated_conn, test_secret
 
 
 def _seed_sample_alerts(conn):
@@ -80,7 +84,8 @@ def _seed_sample_alerts(conn):
 
 
 def _login(client: TestClient, login: str, password: str):
-    return client.post("/auth/login", json={"login": login, "password": password})
+    target = getattr(client, "auth_client", client)
+    return target.post("/auth/login", json={"login": login, "password": password})
 
 
 def test_api_refuses_missing_or_example_jwt_secret(monkeypatch, migrated_conn):
@@ -106,9 +111,6 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
         ("GET", "/stats", None),
         ("GET", "/audit/alert-events", None),
         ("GET", "/audit/access-log", None),
-        ("GET", "/admin/users", None),
-        ("POST", "/admin/users", {"login": "bob", "password": "BobStrongPassword!2026", "role": "analyst"}),
-        ("PATCH", "/admin/users/1", {"active": False}),
         ("GET", "/admin/escalations", None),
         ("POST", "/admin/escalations/1/take", None),
         ("POST", "/admin/escalations/1/handle", {"admin_decision": "blocage_confirmé", "admin_comment": "OK"}),
@@ -237,14 +239,14 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
     h_charlie = {"Authorization": f"Bearer {tok_init}"}
     # Tant que must_change_password=True, /alerts est refusé (403)
     assert client.get("/alerts", headers=h_charlie).status_code == 403
-    # Nouveau mot de passe < 12 caractères refusé
-    assert client.post(
+    # Nouveau mot de passe < 12 caractères refusé sur le microservice auth
+    assert client.auth_client.post(
         "/auth/change-password",
         headers=h_charlie,
         json={"new_password": "short"},
     ).status_code == 422
-    # Changement valide (>= 12 caractères) débloque l'accès
-    assert client.post(
+    # Changement valide (>= 12 caractères) débloque l'accès sur l'API métier
+    assert client.auth_client.post(
         "/auth/change-password",
         headers=h_charlie,
         json={"new_password": "CharlieNewStrongPass!2026"},
@@ -329,7 +331,7 @@ def test_confirm_fraud_escalates_and_notifies_admin_and_logs_rgpd(api_env, caplo
         assert service.count_alerts(conn) == before_cnt
 
         # access_log rempli (autorisé + refusé après une tentative 403)
-        assert client.get("/admin/users", headers=h_dana).status_code == 403
+        assert client.get("/stats", headers=h_dana).status_code == 403
         logs = client.get("/audit/access-log", headers=h_admin).json()["logs"]
         results_seen = {entry["result"] for entry in logs}
         assert {"autorisé", "refusé"}.issubset(results_seen)
@@ -440,14 +442,14 @@ def test_cors_restricted_to_ui_origin(api_env):
     """CORS autorise uniquement l'origine de l'interface."""
     client, _, _ = api_env
     r_ok = client.options(
-        "/auth/login",
-        headers={"Origin": "http://127.0.0.1:8501", "Access-Control-Request-Method": "POST"},
+        "/alerts",
+        headers={"Origin": "http://127.0.0.1:8501", "Access-Control-Request-Method": "GET"},
     )
     assert r_ok.headers.get("access-control-allow-origin") == "http://127.0.0.1:8501"
 
     r_bad = client.options(
-        "/auth/login",
-        headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
+        "/alerts",
+        headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
     )
     assert "access-control-allow-origin" not in r_bad.headers
 
@@ -475,6 +477,7 @@ def test_single_best_production_model_locked_no_admin_choice(monkeypatch, migrat
 
     app = create_app(conn_factory=lambda: migrated_conn)
     client = TestClient(app)
+    client.auth_client = TestClient(create_auth_app(conn_factory=lambda: migrated_conn))
     service.create_user(migrated_conn, login="adm_model_lock", password="AdminModelLock!2026", role="admin")
     tok = _login(client, "adm_model_lock", "AdminModelLock!2026").json()["access_token"]
 
@@ -513,6 +516,7 @@ def test_health_and_admin_system_status_routes(monkeypatch, migrated_conn):
         ],
     )
     client = TestClient(app)
+    client.auth_client = TestClient(create_auth_app(conn_factory=lambda: migrated_conn))
 
     r_h = client.get("/health")
     assert r_h.status_code == 200

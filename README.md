@@ -6,7 +6,7 @@ FraudLens est une plateforme Big Data de bout en bout conçue pour ingérer, con
 
 ## 🏗️ Architecture Réelle du Projet
 
-> **État réel** : architecture implémentée (`@production` unique `xgboost v3` sélectionné automatiquement, profils Docker `base`, `airflow`, `cdc`, `bi`, `app`, `streaming` avec `restart: unless-stopped`, `5` rôles PostgreSQL à privilèges minimaux `fraudlens_scoring`, `fraudlens_api`, `fraudlens_batch`, `fraudlens_grafana`, `fraudlens_cdc`, Grafana `6/6` panneaux vérifiés, gouvernance RGPD, `121/121` tests `pytest`), avec **points partiels assumés** ([docs/conformite_cahier.md](docs/conformite_cahier.md)) : Apache Superset et OpenMetadata non déployés (page BI intégrée + Grafana, catalogue léger) et exécution complète `6,36 M` arrêtée en Silver (test hors-échantillon `step > 550` évalué sur `196 601` tx sans réentraînement).
+> **État réel** : architecture implémentée (`@production` unique `xgboost v3` sélectionné automatiquement, profils Docker `base`, `airflow`, `cdc`, `bi`, `app`, `streaming` avec `restart: unless-stopped`, **`6` rôles PostgreSQL à privilèges minimaux** `fraudlens_auth`, `fraudlens_scoring`, `fraudlens_api`, `fraudlens_batch`, `fraudlens_grafana`, `fraudlens_cdc`, Grafana `6/6` panneaux vérifiés, gouvernance RGPD, `117/117` tests rapides `pytest -m "not slow"` post-découplage `auth` ; `121/121` tests complets sur `v1.0`), avec **points partiels assumés** ([docs/conformite_cahier.md](docs/conformite_cahier.md)) : Apache Superset et OpenMetadata non déployés (page BI intégrée + Grafana, catalogue léger) et exécution complète `6,36 M` arrêtée en Silver (test hors-échantillon `step > 550` évalué sur `196 601` tx sans réentraînement).
 
 ```mermaid
 flowchart LR
@@ -42,7 +42,8 @@ flowchart LR
     PG --> CONSOLE["Console dev CLI<br/>src/cli/console.py"]
 
     PG -->|"Debezium CDC (5 tables hors analysts)"| DEBEZIUM["Debezium / Kafka Connect<br/>Bronze CDC (conteneur)"] -->|"cdc-job (conteneur)<br/>cdc_bronze_job.py (secours : sync_app_mart.py)"| G_MART
-    PG --> API["Micro-service API FastAPI (conteneur)<br/>(JWT, scrypt, RBAC, 127.0.0.1:8000)"] --> UI["Micro-service Interface Streamlit (conteneur)<br/>(analyste/admin + BI + RGPD + État système, 127.0.0.1:8501)"]
+    PG -->|"fraudlens_auth (analysts/access_log)"| AUTH["Micro-service Auth FastAPI (conteneur)<br/>(scrypt, JWT, RBAC comptes, 127.0.0.1:8001)"] --> UI["Micro-service Interface Streamlit (conteneur)<br/>(analyste/admin + BI + RGPD + État système, 127.0.0.1:8501)"]
+    PG -->|"fraudlens_api (métier)"| API["Micro-service API FastAPI (conteneur)<br/>(JWT, RBAC métier, 127.0.0.1:8000)"] --> UI
     ORCH["Airflow DAG (conteneur)<br/>fraudlens_batch @daily"] --> LAKE
     ORCH --> BATCH
     ORCH --> DRIFT["Evidently<br/>(drift_report.py)"]
@@ -90,13 +91,13 @@ Assurez-vous que `HMAC_SECRET_KEY`, `JWT_SECRET`, `ERASURE_HMAC_KEY` et les mots
 
 ### 2. Démarrage des micro-services Docker (`scripts/dev.ps1` et `scripts/demo.ps1`)
 Chaque composant persistant tourne dans un conteneur isolé lié à `127.0.0.1` avec **`restart: unless-stopped`** (redémarrage automatique après redémarrage de l'hôte dès l'ouverture de Docker Desktop) :
-- `base` (`kafka`, `postgres`), `cdc` (`debezium-connect`), `bi` (`grafana`), `airflow` (`airflow-postgres`, `airflow-webserver`, `airflow-scheduler`), `app` (`api`, `ui`), `streaming` (`scoring`, `cdc-job`), ou `all` :
+- `base` (`kafka`, `postgres`), `cdc` (`debezium-connect`), `bi` (`grafana`), `airflow` (`airflow-postgres`, `airflow-webserver`, `airflow-scheduler`), `app` (`auth`, `api`, `ui`), `streaming` (`scoring`, `cdc-job`), ou `all` :
 ```powershell
 .\scripts\dev.ps1 up base
 .\scripts\dev.ps1 up cdc
 .\scripts\dev.ps1 up bi
 .\scripts\dev.ps1 up airflow    # orchestrateur Airflow (127.0.0.1:8080)
-.\scripts\dev.ps1 up app        # micro-services api (8000) + ui (8501)
+.\scripts\dev.ps1 up app        # micro-services auth (8001) + api (8000) + ui (8501)
 .\scripts\dev.ps1 up streaming  # micro-services scoring + cdc-job
 .\scripts\demo.ps1 -Rapide      # reset_demo + services + rejeu 200 tx (chrono H5 : 251,6 s et 323,7 s)
 ```
@@ -252,9 +253,10 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
   # Accessible via navigateur à l'adresse : http://localhost:5000
   ```
 
-* **Lancer l'API FastAPI et l'interface Streamlit (développement local uniquement)** :
+* **Lancer Auth, l'API FastAPI et l'interface Streamlit (développement local uniquement)** :
   ```powershell
-  .\scripts\dev.ps1 api   # écoute sur 127.0.0.1:8000, CORS limité à l'origine de l'interface
+  .\scripts\dev.ps1 auth  # micro-service d'authentification sur 127.0.0.1:8001 (CORS limité à l'interface)
+  .\scripts\dev.ps1 api   # micro-service métier sur 127.0.0.1:8000, CORS limité à l'origine de l'interface
   .\scripts\dev.ps1 ui    # http://127.0.0.1:8501
   ```
   > **Sécurité en production** : en développement, l'API écoute uniquement sur `127.0.0.1` avec CORS restreint à `FRAUDLENS_UI_ORIGIN` (`http://127.0.0.1:8501`). **HTTPS (terminaison TLS devant l'API et l'interface) est obligatoire en production** pour protéger les identifiants et les jetons JWT en transit.

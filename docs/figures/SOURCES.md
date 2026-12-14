@@ -4,7 +4,7 @@
 
 | Figure | Fichier PNG | Source exacte utilisée à la génération |
 | :--- | :--- | :--- |
-| **Architecture système** | [01_architecture.png](01_architecture.png) | Bloc `mermaid` extrait de [README.md](../../README.md) (`35` composants, `33` flux). |
+| **Architecture système** | [01_architecture.png](01_architecture.png) | Bloc `mermaid` extrait de [README.md](../../README.md) (`36` composants, `34` flux). |
 | **Comparaison des modèles (13 vars)** | [02_comparaison_modeles.png](02_comparaison_modeles.png) | Base MLflow `sqlite:///mlflow.db` (runs `f819745c,c919b6b7,11c6c0c4,c1413ff1,524ee3dc,fb6d0585,4c7a3e54,b66604e4`) + run `full_test_eval` (`85732ae3`). |
 | **Ablation 13 → 9 (A1) → 8 (A2)** | [03_ablation_13_9_8.png](03_ablation_13_9_8.png) | Base MLflow `sqlite:///mlflow.db` (`xgboost` complet `f819745c`, `A1` `9a077e61`, `A2` `8962efda`) + `full_test_eval` (`xgboost_v2_a1`). |
 | **Latence voie rapide** | [04_latence_voie_rapide.png](04_latence_voie_rapide.png) | Table PostgreSQL `pipeline_metrics` (rôle lecture seule `fraudlens_grafana`, `30` derniers lots) et tableau §1.3 de [docs/resultats.md](../resultats.md). |

@@ -436,3 +436,31 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
             assert any("Espace disque libre" in m.label for m in at_pg.metric)
 
 
+def test_ui_routes_auth_and_api_urls_separately(monkeypatch):
+    """L'UI envoie l'authentification vers FRAUDLENS_AUTH_URL et le métier vers FRAUDLENS_API_URL."""
+    from src.ui import client as ui_client
+
+    monkeypatch.setenv("FRAUDLENS_AUTH_URL", "http://127.0.0.1:8001")
+    monkeypatch.setenv("FRAUDLENS_API_URL", "http://127.0.0.1:8000")
+    recorded = []
+
+    class _FakeResp:
+        status_code = 200
+        content = b'{"ok": true}'
+
+        def json(self):
+            return {"ok": True}
+
+    def _fake_request(method, url, **kwargs):
+        recorded.append((method, url))
+        return _FakeResp()
+
+    monkeypatch.setattr("src.ui.client.requests.request", _fake_request)
+    ui_client.auth_request("POST", "/auth/login", json_body={"login": "a", "password": "b"})
+    ui_client.api_request("GET", "/alerts", token="tok")
+    assert recorded == [
+        ("POST", "http://127.0.0.1:8001/auth/login"),
+        ("GET", "http://127.0.0.1:8000/alerts"),
+    ]
+
+

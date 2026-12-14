@@ -167,6 +167,7 @@ def _fig1_architecture_from_readme() -> Dict[str, str]:
         "TRAIN": (15.0, 4.3),
         "MLFLOW": (15.0, 2.9),
         "DEBEZIUM": (10.0, 8.7),
+        "AUTH": (12.2, 6.2),
         "API": (12.2, 7.5),
         "UI": (14.7, 7.5),
         "PGMART": (14.9, 6.2),
