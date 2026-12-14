@@ -21,6 +21,7 @@ import os
 import sys
 from typing import Any, Dict, List
 
+from dotenv import load_dotenv
 from rich import box
 from rich.console import Console
 from rich.panel import Panel
@@ -28,6 +29,8 @@ from rich.table import Table
 
 from src.alerts import service
 from src.common.db import get_connection
+
+load_dotenv()
 
 CONSOLE_SOURCE = "console"
 CURRENCY_LABEL = "unités monétaires"
@@ -215,6 +218,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    env = os.getenv("ENVIRONMENT", "").strip().lower()
+    if env != "dev":
+        console.print(
+            "[bold red]Refus[/bold red] : la console sans authentification ne démarre qu'avec ENVIRONMENT=dev."
+        )
+        return 1
     args = build_parser().parse_args(argv)
     _banner()
     try:

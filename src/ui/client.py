@@ -107,6 +107,7 @@ def allowed_page_keys_for_role(role: str) -> List[str]:
             "admin_bi",
             "admin_escalations",
             "admin_alerts",
+            "admin_registrations",
             "admin_users",
             "admin_audit",
             "admin_settings",

@@ -217,10 +217,14 @@ def test_role_table_grants_matrix_in_information_schema(roles_migrated_conn):
         )
         matrix = {(r["grantee"], r["table_name"]): r["privs"] for r in cur.fetchall()}
 
-    assert matrix[("fraudlens_auth", "analysts")] == "INSERT,SELECT,UPDATE"
+    assert matrix[("fraudlens_auth", "analysts")] == "DELETE,INSERT,SELECT,UPDATE"
+    assert matrix[("fraudlens_auth", "revoked_tokens")] == "DELETE,INSERT,SELECT"
+    assert matrix[("fraudlens_auth", "notifications")] == "INSERT,SELECT,UPDATE"
+    assert matrix[("fraudlens_auth", "governance_events")] == "INSERT,SELECT"
     assert matrix[("fraudlens_auth", "access_log")] == "INSERT,SELECT"
     assert ("fraudlens_auth", "alerts") not in matrix
     assert ("fraudlens_api", "analysts") not in matrix  # SELECT au niveau colonne uniquement (sans password_hash)
+    assert matrix[("fraudlens_api", "revoked_tokens")] == "SELECT"
     assert matrix[("fraudlens_scoring", "alerts")] == "INSERT,SELECT"
     assert matrix[("fraudlens_scoring", "alert_events")] == "INSERT"
     assert ("fraudlens_scoring", "analysts") not in matrix

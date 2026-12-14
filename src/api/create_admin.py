@@ -22,10 +22,11 @@ def main() -> int:
         print("Erreur : les deux mots de passe ne correspondent pas.")
         return 1
 
-    with get_connection() as conn:
+    with get_connection(role="auth") as conn:
         user = service.create_user(
             conn,
             login=login,
+            display_name=login,
             password=password,
             role="admin",
             must_change_password=False,

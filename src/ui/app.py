@@ -25,8 +25,34 @@ st.set_page_config(page_title="FraudLens", page_icon="🛡️", layout="wide")
 def _clear_session(message: Optional[str] = None) -> None:
     st.session_state.pop("auth_token", None)
     st.session_state.pop("auth_user", None)
+    st.session_state.pop("last_temp_admin_pw", None)
     if message:
         st.session_state["auth_notice"] = message
+
+
+def _logout_and_clear(message: str = "Déconnexion effectuée.") -> None:
+    token = st.session_state.get("auth_token")
+    if token:
+        try:
+            ui_client.api_request(
+                "POST",
+                "/auth/logout",
+                token=token,
+                base_url=ui_client.get_auth_base_url(),
+            )
+        except Exception:
+            pass
+    _clear_session(message)
+
+
+def _render_reauth_box(key_prefix: str) -> None:
+    with st.expander("Réauthentification récente (requise pour les actions sensibles — 5 min)"):
+        with st.form(f"reauth_form_{key_prefix}"):
+            pw = st.text_input("Confirmez votre mot de passe administrateur", type="password", key=f"reauth_pw_{key_prefix}")
+            if st.form_submit_button("Valider la réauthentification"):
+                res = _call_auth("POST", "/auth/reauth", json_body={"password": pw})
+                if res and res.get("reauthenticated"):
+                    st.success(f"Réauthentification valide ({res.get('ttl_minutes', 5)} minutes).")
 
 
 def _call_api(
@@ -57,6 +83,41 @@ def _call_api(
         return None
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def _cached_shared_admin_get(
+    path: str,
+    api_fn_id: int,
+    base_url: str,
+    _token: Optional[str],
+) -> Dict[str, Any]:
+    """Cache court (15 s) pour vues globales non nominatives (jamais par utilisateur)."""
+    del api_fn_id
+    return ui_client.api_request("GET", path, token=_token, base_url=base_url)
+
+
+def _call_cached_admin_api(path: str) -> Optional[Dict[str, Any]]:
+    token = st.session_state.get("auth_token")
+    try:
+        return _cached_shared_admin_get(
+            path,
+            id(ui_client.api_request),
+            ui_client.get_api_base_url(),
+            token,
+        )
+    except ApiSessionExpiredError as exc:
+        _clear_session(f"Session expirée : {exc}")
+        st.rerun()
+    except ApiPermissionDeniedError as exc:
+        st.error(f"Accès refusé (403) : {exc}")
+        return None
+    except ApiRequestError as exc:
+        st.error(str(exc))
+        return None
+    except Exception as exc:
+        st.error(f"API indisponible : {exc}")
+        return None
+
+
 def _call_auth(
     method: str,
     path: str,
@@ -72,24 +133,80 @@ def _render_login_page() -> None:
     if st.session_state.get("auth_notice"):
         st.warning(st.session_state.pop("auth_notice"))
 
-    with st.form("login_form"):
-        login = st.text_input("Identifiant")
-        password = st.text_input("Mot de passe", type="password")
-        submitted = st.form_submit_button("Se connecter", type="primary")
+    tab_an, tab_adm = st.tabs(["Espace analyste", "Espace administrateur"])
 
-    if submitted:
-        try:
-            data = ui_client.api_request(
-                "POST",
-                "/auth/login",
-                json_body={"login": login, "password": password},
-                base_url=ui_client.get_auth_base_url(),
+    with tab_an:
+        with st.form("login_form"):
+            login = st.text_input("Identifiant", key="login_analyst")
+            password = st.text_input("Mot de passe", type="password", key="pw_analyst")
+            submitted = st.form_submit_button("Se connecter", type="primary")
+
+        if submitted:
+            try:
+                data = ui_client.api_request(
+                    "POST",
+                    "/auth/login",
+                    json_body={"login": login, "password": password, "actor_type": "analyst"},
+                    base_url=ui_client.get_auth_base_url(),
+                )
+                st.session_state["auth_token"] = data["access_token"]
+                st.session_state["auth_user"] = data["user"]
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
+
+        with st.expander("Demander un compte"):
+            st.caption(
+                "Politique mot de passe : 12 caractères minimum, aucun mot de passe courant, "
+                "ne doit pas contenir votre identifiant."
             )
-            st.session_state["auth_token"] = data["access_token"]
-            st.session_state["auth_user"] = data["user"]
-            st.rerun()
-        except Exception as exc:
-            st.error(str(exc))
+            st.warning("Avertissement : aucune donnée personnelle sensible ne doit être saisie dans la note.")
+            with st.form("register_analyst_form"):
+                reg_login = st.text_input("Identifiant souhaité (3 à 32 car.)", key="reg_login")
+                reg_name = st.text_input("Nom affiché", key="reg_name")
+                reg_pw = st.text_input("Mot de passe (12 car. min.)", type="password", key="reg_pw")
+                reg_pw2 = st.text_input("Confirmation du mot de passe", type="password", key="reg_pw2")
+                reg_note = st.text_area("Note facultative (équipe / contexte, max 200 car.)", max_chars=200, key="reg_note")
+                reg_submit = st.form_submit_button("Envoyer la demande")
+            if reg_submit:
+                if reg_pw != reg_pw2:
+                    st.error("Les deux mots de passe ne correspondent pas.")
+                else:
+                    try:
+                        res = ui_client.api_request(
+                            "POST",
+                            "/auth/register",
+                            json_body={
+                                "login": reg_login,
+                                "display_name": reg_name,
+                                "password": reg_pw,
+                                "registration_note": reg_note or None,
+                            },
+                            base_url=ui_client.get_auth_base_url(),
+                        )
+                        st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
+                    except Exception as exc:
+                        st.error(str(exc))
+
+    with tab_adm:
+        with st.form("login_form_admin"):
+            adm_login = st.text_input("Identifiant administrateur", key="login_admin")
+            adm_password = st.text_input("Mot de passe", type="password", key="pw_admin")
+            adm_submitted = st.form_submit_button("Se connecter (administrateur)", type="primary")
+
+        if adm_submitted:
+            try:
+                data = ui_client.api_request(
+                    "POST",
+                    "/auth/login",
+                    json_body={"login": adm_login, "password": adm_password, "actor_type": "admin"},
+                    base_url=ui_client.get_auth_base_url(),
+                )
+                st.session_state["auth_token"] = data["access_token"]
+                st.session_state["auth_user"] = data["user"]
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
 
 def _render_force_password_change() -> None:
@@ -258,7 +375,7 @@ def page_admin_dashboard() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord administrateur")
-    stats = _call_api("GET", "/stats")
+    stats = _call_cached_admin_api("/stats")
     notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
     if stats:
         c1, c2, c3, c4 = st.columns(4)
@@ -338,41 +455,118 @@ def page_admin_alerts() -> None:
                     st.rerun()
 
 
+def page_admin_registrations() -> None:
+    if not _guard_admin():
+        return
+    st.header("Demandes d'inscription (analystes)")
+    _render_reauth_box("registrations")
+
+    status_filter = st.selectbox("Statut", ["pending", "rejected", "active", "all"], key="reg_status_filter")
+    data = _call_auth("GET", "/admin/registrations", params={"status": status_filter})
+    regs = (data or {}).get("registrations") or []
+    if regs:
+        st.dataframe(pd.DataFrame(regs), use_container_width=True, hide_index=True)
+    else:
+        st.info("Aucune demande pour ce filtre.")
+
+    pending_rows = [r for r in regs if r.get("status") == "pending"]
+    if pending_rows:
+        selected_id = st.selectbox(
+            "Demande à traiter",
+            [r["analyst_id"] for r in pending_rows],
+            format_func=lambda aid: next(
+                (f"#{r['analyst_id']} — {r['login']} ({r.get('display_name') or '—'})" for r in pending_rows if r["analyst_id"] == aid),
+                str(aid),
+            ),
+            key="reg_target_id",
+        )
+        c_app, c_rej = st.columns(2)
+        with c_app:
+            if st.button("Approuver au rôle analyste", type="primary"):
+                res = _call_auth("POST", f"/admin/registrations/{selected_id}/approve")
+                if res:
+                    st.success(f"Compte '{res['login']}' approuvé ({res['role']}).")
+                    st.rerun()
+        with c_rej:
+            with st.form("reject_reg_form"):
+                reason = st.text_input("Motif de rejet obligatoire (3 car. min.)")
+                if st.form_submit_button("Rejeter la demande"):
+                    res = _call_auth("POST", f"/admin/registrations/{selected_id}/reject", json_body={"reason": reason})
+                    if res:
+                        st.warning(f"Demande #{selected_id} rejetée.")
+                        st.rerun()
+
+
 def page_admin_users() -> None:
     if not _guard_admin():
         return
     st.header("Gestion des utilisateurs")
+    st.info(
+        "Règles administrateur appliquées par le serveur : maximum 3 administrateurs actifs ; "
+        "impossible de désactiver, rétrograder ou supprimer le dernier administrateur actif ; "
+        "aucune modification de son propre rôle ou statut."
+    )
+    _render_reauth_box("users")
+
+    if st.session_state.get("last_temp_admin_pw"):
+        tmp_info = st.session_state.pop("last_temp_admin_pw")
+        st.warning(
+            f"Mot de passe temporaire généré une seule fois pour `{tmp_info['login']}` "
+            f"(changement obligatoire à la 1re connexion) : `{tmp_info['password']}`"
+        )
+
     data = _call_auth("GET", "/admin/users")
     if data:
         st.dataframe(pd.DataFrame(data.get("users", [])), use_container_width=True, hide_index=True)
 
-    st.subheader("Créer un utilisateur")
-    with st.form("create_user_form"):
-        new_login = st.text_input("Login")
-        new_pw = st.text_input("Mot de passe initial (12 caractères min.)", type="password")
-        new_role = st.selectbox("Rôle", ["analyst", "admin"])
-        must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
-        if st.form_submit_button("Créer l'utilisateur", type="primary"):
-            res = _call_auth(
-                "POST",
-                "/admin/users",
-                json_body={
-                    "login": new_login,
-                    "password": new_pw,
-                    "role": new_role,
-                    "must_change_password": must_chg,
-                },
-            )
-            if res:
-                st.success(f"Utilisateur '{res['login']}' créé ({res['role']}).")
-                st.rerun()
+    c_an, c_adm = st.columns(2)
+    with c_an:
+        st.subheader("Créer un analyste")
+        with st.form("create_user_form"):
+            new_login = st.text_input("Login analyste")
+            new_name = st.text_input("Nom affiché")
+            new_pw = st.text_input("Mot de passe initial (12 caractères min.)", type="password")
+            must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
+            if st.form_submit_button("Créer l'analyste"):
+                res = _call_auth(
+                    "POST",
+                    "/admin/users",
+                    json_body={
+                        "login": new_login,
+                        "display_name": new_name or None,
+                        "password": new_pw,
+                        "role": "analyst",
+                        "must_change_password": must_chg,
+                    },
+                )
+                if res:
+                    st.success(f"Analyste '{res['login']}' créé.")
+                    st.rerun()
+
+    with c_adm:
+        st.subheader("Créer un administrateur (réauthentification requise)")
+        with st.form("create_admin_form"):
+            adm_login = st.text_input("Login administrateur")
+            adm_name = st.text_input("Nom affiché administrateur")
+            if st.form_submit_button("Créer l'administrateur", type="primary"):
+                res = _call_auth(
+                    "POST",
+                    "/admin/users/admins",
+                    json_body={"login": adm_login, "display_name": adm_name or None},
+                )
+                if res:
+                    st.session_state["last_temp_admin_pw"] = {
+                        "login": res["user"]["login"],
+                        "password": res["temporary_password"],
+                    }
+                    st.rerun()
 
     if data and data.get("users"):
         st.subheader("Modifier un compte")
         with st.form("edit_user_form"):
             target_id = st.selectbox("Compte", [u["analyst_id"] for u in data["users"]])
             active_opt = st.selectbox("Statut actif", ["inchangé", "activer", "désactiver"])
-            role_opt = st.selectbox("Rôle", ["inchangé", "analyst", "admin"])
+            role_opt = st.selectbox("Rôle (réauth requise si modifié)", ["inchangé", "analyst", "admin"])
             reset_pw = st.text_input("Réinitialiser le mot de passe (optionnel, 12 car. min.)", type="password")
             if st.form_submit_button("Appliquer"):
                 payload: Dict[str, Any] = {}
@@ -408,6 +602,7 @@ def page_admin_settings() -> None:
     if not _guard_admin():
         return
     st.header("Seuils et capacité de l'équipe")
+    _render_reauth_box("settings")
     cur = _call_api("GET", "/admin/settings")
     active = (cur or {}).get("active_settings") or {}
     low_cur = float(active.get("low_threshold", 0.98))
@@ -614,7 +809,7 @@ def page_admin_bi() -> None:
         "Les totaux globaux ci-dessous sont calculés sur les agrégats complets ; le détail factuel porte sur un échantillon de 10 000 transactions. "
         "Toutes les sommes sont en unités monétaires."
     )
-    data = _call_api("GET", "/admin/bi/overview")
+    data = _call_cached_admin_api("/admin/bi/overview")
     if not data:
         return
 
@@ -731,6 +926,7 @@ def page_admin_governance() -> None:
     if not _guard_admin():
         return
     st.header("Gouvernance RGPD")
+    _render_reauth_box("governance")
     data = _call_api("GET", "/admin/governance", params={"limit": 100})
     if not data:
         return
@@ -878,7 +1074,16 @@ def page_admin_system_status() -> None:
 def page_account() -> None:
     st.header("Mon compte")
     user = st.session_state["auth_user"]
-    st.write(f"Identifiant : `{user['login']}` | Rôle : `{user['role']}`")
+    me_info = _call_auth("GET", "/auth/me") or user
+    st.write(
+        f"Identifiant : `{me_info.get('login', user['login'])}` | "
+        f"Nom affiché : `{me_info.get('display_name') or '—'}` | "
+        f"Rôle : `{me_info.get('role', user['role'])}`"
+    )
+    c_m1, c_m2 = st.columns(2)
+    c_m1.metric("Dernière connexion", str(me_info.get("last_login_at") or "—")[:19])
+    c_m2.metric("Mot de passe modifié", str(me_info.get("password_changed_at") or "—")[:19])
+
     with st.form("change_pw_form"):
         cur_pw = st.text_input("Mot de passe actuel", type="password")
         new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
@@ -893,7 +1098,12 @@ def page_account() -> None:
                     json_body={"current_password": cur_pw, "new_password": new_pw},
                 )
                 if res:
+                    st.session_state["auth_user"] = res["user"]
                     st.success("Mot de passe modifié.")
+
+    if st.button("Se déconnecter (révoquer le jeton)", key="account_logout_btn"):
+        _logout_and_clear("Session révoquée et fermée.")
+        st.rerun()
 
 
 def main() -> None:
@@ -913,8 +1123,11 @@ def main() -> None:
             notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
             unread = notifs.get("unread_count", 0) if notifs else 0
             st.metric("Signalements non lus", unread)
+            regs_pending = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
+            pending_cnt = regs_pending.get("count", 0) if regs_pending else 0
+            st.metric("Inscriptions en attente", pending_cnt)
         if st.button("Se déconnecter"):
-            _clear_session("Déconnexion effectuée.")
+            _logout_and_clear("Déconnexion effectuée.")
             st.rerun()
 
     if user["role"] == "admin":
@@ -923,6 +1136,7 @@ def main() -> None:
             st.Page(page_admin_bi, title="Tableau de bord métier (BI)", url_path="admin-bi"),
             st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations"),
             st.Page(page_admin_alerts, title="Toutes les alertes", url_path="admin-alerts"),
+            st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations"),
             st.Page(page_admin_users, title="Utilisateurs", url_path="admin-users"),
             st.Page(page_admin_audit, title="Journaux d'audit et d'accès", url_path="admin-audit"),
             st.Page(page_admin_settings, title="Seuils et capacité", url_path="admin-settings"),

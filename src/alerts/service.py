@@ -10,10 +10,13 @@ Seuls des identifiants pseudonymisés sont stockés ou renvoyés ; la vérité
 terrain (label_vrai) n'est jamais lue ni écrite par ce module.
 """
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
 import os
+import re
+import secrets
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import pandas as pd
@@ -54,12 +57,44 @@ ALERT_COLUMNS = (
 )
 
 ALL_ROLES = ("analyst", "admin")
+ALL_ACCOUNT_STATUSES = ("pending", "active", "disabled", "rejected")
 ESCALATION_REASONS = ("fraude_confirmée", "signalement_manuel")
 ESCALATION_STATUSES = ("reçue", "en_traitement", "traitée")
 ADMIN_DECISIONS = ("blocage_confirmé", "classée_sans_suite", "à_investiguer")
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
+MAX_LOCKOUT_MINUTES = 240
 MIN_PASSWORD_LENGTH = 12
+DEFAULT_MAX_ACTIVE_ADMINS = int(os.getenv("MAX_ACTIVE_ADMINS", "3"))
+DEFAULT_REAUTH_TTL_MINUTES = int(os.getenv("REAUTH_TTL_MINUTES", "5"))
+DEFAULT_REGISTER_RATE_LIMIT = int(os.getenv("REGISTER_RATE_LIMIT_PER_HOUR", "5"))
+DEFAULT_LOGIN_RATE_LIMIT = int(os.getenv("LOGIN_RATE_LIMIT_PER_MINUTE", "30"))
+LOGIN_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9._-]{2,31}$")
+COMMON_WEAK_PASSWORDS = frozenset({
+    "password1234",
+    "password12345",
+    "password2026",
+    "123456789012",
+    "1234567890123",
+    "000000000000",
+    "azertyuiop12",
+    "azerty123456",
+    "qwertyuiop12",
+    "qwerty123456",
+    "administrateur",
+    "admin1234567",
+    "admin12345678",
+    "motdepasse12",
+    "motdepasse123",
+    "fraudlens2026",
+    "fraudlens1234",
+    "changeme1234",
+    "welcome12345",
+    "letmein12345",
+    "iloveyou1234",
+    "passw0rd1234",
+    "aaaaaaaaaaaa",
+})
 
 
 class AlertError(Exception):
@@ -84,6 +119,26 @@ class AccountLockedError(AuthenticationError):
 
 class AccountDisabledError(AuthenticationError):
     """Compte désactivé."""
+
+
+class AccountPendingError(AuthenticationError):
+    """Compte en attente de validation."""
+
+
+class AccountRejectedError(AuthenticationError):
+    """Demande de compte refusée."""
+
+
+class ReauthRequiredError(AuthenticationError):
+    """Réauthentification récente exigée pour cette action sensible."""
+
+
+class AdminProtectionError(AlertError):
+    """Violation d'une règle de protection des comptes administrateur."""
+
+
+class RateLimitExceededError(AlertError):
+    """Limitation de débit atteinte."""
 
 
 class EscalationError(AlertError):
@@ -234,8 +289,8 @@ def get_alert(conn, alert_id: int) -> Dict[str, Any]:
 
 
 def list_alerts(conn, status: Optional[str] = None, decision: Optional[str] = None,
-                analyst: Optional[str] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Liste les alertes de la file, triées par priorité, avec filtres optionnels."""
+                analyst: Optional[str] = None, limit: Optional[int] = None, offset: int = 0) -> List[Dict[str, Any]]:
+    """Liste les alertes de la file, triées par priorité, avec filtres optionnels et pagination."""
     if status is not None and status not in ALL_STATUSES:
         raise ValueError(f"Statut inconnu : {status!r} (valeurs : {list(ALL_STATUSES)})")
     if decision is not None and decision not in ALERT_DECISIONS:
@@ -252,6 +307,9 @@ def list_alerts(conn, status: Optional[str] = None, decision: Optional[str] = No
     if limit is not None:
         sql += " LIMIT %s"
         params.append(int(limit))
+    if offset and int(offset) > 0:
+        sql += " OFFSET %s"
+        params.append(int(offset))
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return [dict(r) for r in cur.fetchall()]
@@ -329,14 +387,17 @@ def get_history(conn, alert_id: int) -> List[Dict[str, Any]]:
         return [dict(r) for r in cur.fetchall()]
 
 
-def list_events(conn, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Contenu du journal alert_events (tous événements, ordre chronologique)."""
+def list_events(conn, limit: Optional[int] = None, offset: int = 0) -> List[Dict[str, Any]]:
+    """Contenu du journal alert_events (ordre chronologique inversé si paginé ou chronologique sinon)."""
     sql = ("SELECT event_id, alert_id, old_status, new_status, analyst, source, created_at "
            "FROM alert_events ORDER BY created_at ASC, event_id ASC")
     params: List[Any] = []
     if limit is not None:
         sql += " LIMIT %s"
         params.append(int(limit))
+    if offset and int(offset) > 0:
+        sql += " OFFSET %s"
+        params.append(int(offset))
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return [dict(r) for r in cur.fetchall()]
@@ -427,28 +488,104 @@ def get_active_settings(conn) -> Optional[Dict[str, Any]]:
 
 
 # --- Authentification, mots de passe scrypt et utilisateurs -----------------
-def validate_password_policy(password: str) -> None:
-    """Exige au moins 12 caractères pour tout nouveau mot de passe."""
+def validate_login_format(login: str) -> str:
+    """Valide un login alphanumérique borné (3 à 32 caractères, commence par une lettre)."""
+    clean_login = (login or "").strip()
+    if not LOGIN_PATTERN.match(clean_login):
+        raise ValueError(
+            "Le login doit contenir 3 à 32 caractères (lettre initiale, puis lettres, chiffres, '.', '_' ou '-')."
+        )
+    return clean_login
+
+
+def validate_password_policy(password: str, *, login: Optional[str] = None) -> None:
+    """Exige >= 12 caractères, rejette les mots de passe courants et ceux contenant le login."""
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
         raise ValueError(f"Le mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères.")
+    normalized = password.strip().lower()
+    if normalized in COMMON_WEAK_PASSWORDS:
+        raise ValueError("Ce mot de passe est trop courant : choisissez un mot de passe plus robuste.")
+    if login:
+        clean_login = login.strip().lower()
+        if len(clean_login) >= 3 and clean_login in password.lower():
+            raise ValueError("Le mot de passe ne doit pas contenir l'identifiant.")
+
+
+def generate_temporary_password(length: int = 16, *, forbidden_substring: Optional[str] = None) -> str:
+    """Génère un mot de passe temporaire aléatoire conforme à la politique (>= 12 caractères)."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*-_"
+    for _ in range(20):
+        chars = [
+            secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ"),
+            secrets.choice("abcdefghijkmnopqrstuvwxyz"),
+            secrets.choice("23456789"),
+            secrets.choice("!@#$%*-_"),
+            *[secrets.choice(alphabet) for _ in range(max(8, length - 4))],
+        ]
+        secrets.SystemRandom().shuffle(chars)
+        candidate = "".join(chars)
+        try:
+            validate_password_policy(candidate, login=forbidden_substring)
+            return candidate
+        except ValueError:
+            continue
+    raise RuntimeError("Impossible de générer un mot de passe temporaire conforme.")
+
+
+def _record_governance_event_cur(
+    cur,
+    *,
+    event_type: str,
+    actor: str,
+    mode: str = "apply",
+    target_hash: Optional[str] = None,
+    affected_counts: Optional[Dict[str, Any]] = None,
+    details: Optional[str] = None,
+) -> None:
+    cur.execute(
+        """
+        INSERT INTO governance_events (event_type, actor, mode, target_hash, affected_counts, details)
+        VALUES (%s, %s, %s, %s, CAST(%s AS JSONB), %s);
+        """,
+        (event_type, actor, mode, target_hash, json.dumps(affected_counts or {}), details),
+    )
+
+
+def get_scrypt_params() -> tuple[int, int, int]:
+    """Retourne les paramètres scrypt calibrés depuis l'environnement (cible ~150-300 ms)."""
+    n = int(os.getenv("SCRYPT_N", "16384"))
+    r = int(os.getenv("SCRYPT_R", "8"))
+    p = int(os.getenv("SCRYPT_P", "1"))
+    return n, r, p
 
 
 def hash_password(password: str) -> str:
-    """Hache un mot de passe avec hashlib.scrypt (sel aléatoire 16 octets)."""
+    """Hache un mot de passe avec hashlib.scrypt (paramètres encodés dans le condensat)."""
+    n, r, p = get_scrypt_params()
     salt = os.urandom(16)
-    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
-    return f"scrypt${salt.hex()}${dk.hex()}"
+    maxmem = max(64 * 1024 * 1024, 256 * n * r)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=32, maxmem=maxmem)
+    return f"scrypt${n}${r}${p}${salt.hex()}${dk.hex()}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
-    """Vérifie un mot de passe en temps constant contre un condensat scrypt."""
+    """Vérifie un mot de passe en temps constant contre un condensat scrypt (formats 3 ou 6 segments)."""
     try:
-        algo, salt_hex, dk_hex = stored_hash.split("$", 2)
-        if algo != "scrypt":
+        parts = stored_hash.split("$")
+        if parts[0] != "scrypt":
+            return False
+        if len(parts) == 3:
+            _, salt_hex, dk_hex = parts
+            n, r, p = 16384, 8, 1
+        elif len(parts) == 6:
+            _, n_s, r_s, p_s, salt_hex, dk_hex = parts
+            n, r, p = int(n_s), int(r_s), int(p_s)
+        else:
             return False
         salt = bytes.fromhex(salt_hex)
         expected = bytes.fromhex(dk_hex)
-        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=len(expected))
+        maxmem = max(64 * 1024 * 1024, 256 * n * r)
+        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=len(expected), maxmem=maxmem)
         return hmac.compare_digest(dk, expected)
     except Exception:
         return False
@@ -461,24 +598,52 @@ def create_user(
     password: str,
     role: str,
     must_change_password: bool = False,
+    display_name: Optional[str] = None,
+    status: str = "active",
+    approved_by: Optional[int] = None,
+    max_admins: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Crée un compte utilisateur ('analyst' ou 'admin')."""
-    clean_login = (login or "").strip()
-    if not clean_login:
-        raise ValueError("Le login est obligatoire.")
+    """Crée un compte utilisateur ('analyst' ou 'admin') avec contrôle de politique et plafond admin."""
+    clean_login = validate_login_format(login)
     if role not in ALL_ROLES:
         raise ValueError(f"Rôle invalide : {role!r} (autorisés : {list(ALL_ROLES)}).")
-    validate_password_policy(password)
+    if status not in ALL_ACCOUNT_STATUSES:
+        raise ValueError(f"Statut invalide : {status!r}.")
+    validate_password_policy(password, login=clean_login)
     pw_hash = hash_password(password)
+    is_active = status == "active"
+    admin_cap = int(max_admins if max_admins is not None else os.getenv("MAX_ACTIVE_ADMINS", str(DEFAULT_MAX_ACTIVE_ADMINS)))
+
     with conn.transaction():
         with conn.cursor() as cur:
+            if role == "admin" and is_active:
+                cur.execute(
+                    "SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active' FOR UPDATE;"
+                )
+                if len(cur.fetchall()) >= admin_cap:
+                    raise AdminProtectionError(f"Plafond de {admin_cap} administrateurs actifs atteint.")
+            approved_at_val = datetime.now(timezone.utc) if (is_active and approved_by is not None) else None
             cur.execute(
                 """
-                INSERT INTO analysts (login, role, password_hash, active, must_change_password)
-                VALUES (%s, %s, %s, TRUE, %s)
-                RETURNING analyst_id, login, role, active, must_change_password, created_at;
+                INSERT INTO analysts (
+                    login, display_name, role, password_hash, active, status,
+                    must_change_password, approved_by, approved_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING analyst_id, login, display_name, role, active, status,
+                          must_change_password, created_at;
                 """,
-                (clean_login, role, pw_hash, bool(must_change_password)),
+                (
+                    clean_login,
+                    (display_name or clean_login).strip(),
+                    role,
+                    pw_hash,
+                    is_active,
+                    status,
+                    bool(must_change_password),
+                    approved_by,
+                    approved_at_val,
+                ),
             )
             return dict(cur.fetchone())
 
@@ -488,7 +653,9 @@ def get_user_by_id(conn, analyst_id: int) -> Optional[Dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT analyst_id, login, role, active, must_change_password, created_at
+            SELECT analyst_id, login, display_name, role, active, status,
+                   must_change_password, created_at, last_login_at,
+                   password_changed_at, reauth_at
             FROM analysts WHERE analyst_id = %s;
             """,
             (int(analyst_id),),
@@ -497,18 +664,42 @@ def get_user_by_id(conn, analyst_id: int) -> Optional[Dict[str, Any]]:
     return dict(row) if row is not None else None
 
 
-def authenticate_user(conn, *, login: str, password: str) -> Dict[str, Any]:
-    """Authentifie un utilisateur (scrypt, verrouillage 15 min après 5 échecs, compte actif requis)."""
+def authenticate_user(
+    conn,
+    *,
+    login: str,
+    password: str,
+    actor_type: str = "analyst",
+    rate_limit_per_minute: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Authentifie un utilisateur selon actor_type ('analyst'|'admin') sans révéler rôle ni existence avant vérification scrypt."""
+    if actor_type not in ALL_ROLES:
+        raise ValueError(f"Type d'acteur invalide : {actor_type!r}.")
     clean_login = (login or "").strip()
     invalid_msg = "Identifiant ou mot de passe invalide."
     auth_error: Optional[Exception] = None
     user_payload: Optional[Dict[str, Any]] = None
+    login_limit = int(
+        rate_limit_per_minute
+        if rate_limit_per_minute is not None
+        else os.getenv("LOGIN_RATE_LIMIT_PER_MINUTE", str(DEFAULT_LOGIN_RATE_LIMIT))
+    )
 
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT analyst_id, login, role, password_hash, active,
+                SELECT COUNT(*) AS cnt
+                FROM access_log
+                WHERE action = 'login' AND created_at > NOW() - INTERVAL '1 minute';
+                """
+            )
+            if int(cur.fetchone()["cnt"]) >= login_limit:
+                raise RateLimitExceededError("Trop de tentatives de connexion récentes. Réessayez dans une minute.")
+
+            cur.execute(
+                """
+                SELECT analyst_id, login, display_name, role, password_hash, active, status,
                        must_change_password, failed_attempts, locked_until,
                        (locked_until IS NOT NULL AND locked_until > NOW()) AS is_locked
                 FROM analysts WHERE login = %s FOR UPDATE;
@@ -518,48 +709,146 @@ def authenticate_user(conn, *, login: str, password: str) -> Dict[str, Any]:
             row = cur.fetchone()
             if row is None:
                 # Temps constant factice
-                hashlib.scrypt(b"dummy", salt=b"0" * 16, n=16384, r=8, p=1, dklen=32)
-                auth_error = AuthenticationError(invalid_msg)
-            elif not row["active"]:
-                auth_error = AccountDisabledError("Compte désactivé.")
-            elif row["is_locked"]:
-                auth_error = AccountLockedError(
-                    f"Compte temporairement verrouillé pendant {LOCKOUT_MINUTES} minutes après {MAX_FAILED_ATTEMPTS} échecs."
+                n, r, p = get_scrypt_params()
+                hashlib.scrypt(
+                    b"dummy",
+                    salt=b"0" * 16,
+                    n=n,
+                    r=r,
+                    p=p,
+                    dklen=32,
+                    maxmem=max(64 * 1024 * 1024, 256 * n * r),
                 )
-            elif not verify_password(password or "", row["password_hash"]):
-                new_fails = int(row["failed_attempts"]) + 1
-                if new_fails >= MAX_FAILED_ATTEMPTS:
+                auth_error = AuthenticationError(invalid_msg)
+            else:
+                pw_ok = verify_password(password or "", row["password_hash"])
+                if row["role"] != actor_type:
+                    # Même code/message et durée approximative que mauvais mot de passe
+                    auth_error = AuthenticationError(invalid_msg)
+                elif row["is_locked"]:
+                    auth_error = AccountLockedError(
+                        f"Compte temporairement verrouillé après {MAX_FAILED_ATTEMPTS} échecs (expiration automatique)."
+                    )
+                elif not pw_ok:
+                    new_fails = int(row["failed_attempts"]) + 1
+                    if new_fails >= MAX_FAILED_ATTEMPTS:
+                        delay_min = min(
+                            MAX_LOCKOUT_MINUTES,
+                            LOCKOUT_MINUTES * (2 ** min(4, new_fails - MAX_FAILED_ATTEMPTS)),
+                        )
+                        cur.execute(
+                            """
+                            UPDATE analysts
+                            SET failed_attempts = %s,
+                                locked_until = NOW() + (%s * INTERVAL '1 minute')
+                            WHERE analyst_id = %s;
+                            """,
+                            (new_fails, delay_min, row["analyst_id"]),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE analysts SET failed_attempts = %s WHERE analyst_id = %s;",
+                            (new_fails, row["analyst_id"]),
+                        )
+                    auth_error = AuthenticationError(invalid_msg)
+                elif row["status"] == "pending":
+                    auth_error = AccountPendingError("Compte en attente de validation par un administrateur.")
+                elif row["status"] == "rejected":
+                    auth_error = AccountRejectedError("Demande de compte refusée.")
+                elif row["status"] != "active" or not row["active"]:
+                    auth_error = AccountDisabledError("Compte désactivé.")
+                else:
                     cur.execute(
                         """
                         UPDATE analysts
-                        SET failed_attempts = %s,
-                            locked_until = NOW() + (%s * INTERVAL '1 minute')
-                        WHERE analyst_id = %s;
+                        SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW()
+                        WHERE analyst_id = %s
+                        RETURNING last_login_at;
                         """,
-                        (new_fails, LOCKOUT_MINUTES, row["analyst_id"]),
+                        (row["analyst_id"],),
                     )
-                else:
-                    cur.execute(
-                        "UPDATE analysts SET failed_attempts = %s WHERE analyst_id = %s;",
-                        (new_fails, row["analyst_id"]),
-                    )
-                auth_error = AuthenticationError(invalid_msg)
-            else:
-                cur.execute(
-                    "UPDATE analysts SET failed_attempts = 0, locked_until = NULL WHERE analyst_id = %s;",
-                    (row["analyst_id"],),
-                )
-                user_payload = {
-                    "analyst_id": int(row["analyst_id"]),
-                    "login": row["login"],
-                    "role": row["role"],
-                    "active": bool(row["active"]),
-                    "must_change_password": bool(row["must_change_password"]),
-                }
+                    upd = cur.fetchone()
+                    user_payload = {
+                        "analyst_id": int(row["analyst_id"]),
+                        "login": row["login"],
+                        "display_name": row["display_name"],
+                        "role": row["role"],
+                        "active": bool(row["active"]),
+                        "status": row["status"],
+                        "must_change_password": bool(row["must_change_password"]),
+                        "last_login_at": upd["last_login_at"].isoformat() if upd and upd["last_login_at"] else None,
+                    }
 
     if auth_error is not None:
         raise auth_error
     return user_payload
+
+
+def reauthenticate_user(conn, *, analyst_id: int, password: str) -> Dict[str, Any]:
+    """Vérifie le mot de passe et enregistre reauth_at = NOW() pour les actions sensibles."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id, password_hash, active, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                (int(analyst_id),),
+            )
+            row = cur.fetchone()
+            if row is None or not row["active"] or row["status"] != "active":
+                raise AccountDisabledError("Compte introuvable ou désactivé.")
+            if not verify_password(password or "", row["password_hash"]):
+                raise AuthenticationError("Mot de passe invalide.")
+            cur.execute(
+                "UPDATE analysts SET reauth_at = NOW() WHERE analyst_id = %s RETURNING reauth_at;",
+                (int(analyst_id),),
+            )
+            reauth_at = cur.fetchone()["reauth_at"]
+    return {"reauth_at": reauth_at.isoformat()}
+
+
+def is_recent_reauth(user: Mapping[str, Any], *, ttl_minutes: Optional[int] = None) -> bool:
+    """Indique si reauth_at date de moins de ttl_minutes."""
+    reauth_at = user.get("reauth_at")
+    if reauth_at is None:
+        return False
+    if isinstance(reauth_at, str):
+        reauth_at = datetime.fromisoformat(reauth_at)
+    if reauth_at.tzinfo is None:
+        reauth_at = reauth_at.replace(tzinfo=timezone.utc)
+    ttl = int(ttl_minutes if ttl_minutes is not None else os.getenv("REAUTH_TTL_MINUTES", str(DEFAULT_REAUTH_TTL_MINUTES)))
+    return (datetime.now(timezone.utc) - reauth_at) <= timedelta(minutes=ttl)
+
+
+def assert_recent_reauth(user: Mapping[str, Any], *, ttl_minutes: Optional[int] = None) -> None:
+    if not is_recent_reauth(user, ttl_minutes=ttl_minutes):
+        raise ReauthRequiredError("Réauthentification récente requise (POST /auth/reauth).")
+
+
+def revoke_token(
+    conn,
+    *,
+    jti: str,
+    analyst_id: Optional[int],
+    expires_at: datetime,
+    reason: str = "logout",
+) -> None:
+    """Enregistre un jeton jti dans revoked_tokens (déconnexion / révocation immédiate)."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO revoked_tokens (jti, analyst_id, expires_at, reason)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (jti) DO NOTHING;
+                """,
+                (jti, analyst_id, expires_at, reason),
+            )
+
+
+def is_token_revoked(conn, jti: str) -> bool:
+    """Vérifie si jti figure dans revoked_tokens."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM revoked_tokens WHERE jti = %s LIMIT 1;", (jti,))
+        return cur.fetchone() is not None
 
 
 def change_user_password(
@@ -570,69 +859,369 @@ def change_user_password(
     new_password: str,
     require_current: bool = True,
 ) -> Dict[str, Any]:
-    """Change le mot de passe (>= 12 caractères) et lève must_change_password."""
-    validate_password_policy(new_password)
+    """Change le mot de passe (>= 12 caractères, hors liste faible/login) et lève must_change_password."""
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT analyst_id, password_hash, active FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                "SELECT analyst_id, login, password_hash, active, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
                 (int(analyst_id),),
             )
             row = cur.fetchone()
             if row is None:
                 raise AlertNotFoundError("Utilisateur introuvable.")
-            if not row["active"]:
+            if not row["active"] or row["status"] != "active":
                 raise AccountDisabledError("Compte désactivé.")
+            validate_password_policy(new_password, login=row["login"])
             if require_current and not verify_password(current_password or "", row["password_hash"]):
                 raise AuthenticationError("Mot de passe actuel incorrect.")
             new_hash = hash_password(new_password)
             cur.execute(
                 """
                 UPDATE analysts
-                SET password_hash = %s, must_change_password = FALSE, failed_attempts = 0, locked_until = NULL
+                SET password_hash = %s, must_change_password = FALSE,
+                    failed_attempts = 0, locked_until = NULL, password_changed_at = NOW()
                 WHERE analyst_id = %s
-                RETURNING analyst_id, login, role, active, must_change_password;
+                RETURNING analyst_id, login, display_name, role, active, status, must_change_password, last_login_at, password_changed_at;
                 """,
                 (new_hash, int(analyst_id)),
             )
             return dict(cur.fetchone())
 
 
-def list_users(conn) -> List[Dict[str, Any]]:
-    """Liste tous les comptes (sans jamais exposer password_hash)."""
+def list_users(conn, *, limit: Optional[int] = None, offset: int = 0) -> List[Dict[str, Any]]:
+    """Liste les comptes paginés (sans jamais exposer password_hash)."""
+    sql = """
+        SELECT analyst_id, login, display_name, role, active, status,
+               must_change_password, failed_attempts, locked_until,
+               last_login_at, password_changed_at, created_at
+        FROM analysts ORDER BY analyst_id ASC
+    """
+    params: List[Any] = []
+    if limit is not None:
+        sql += " LIMIT %s OFFSET %s"
+        params.extend([int(limit), max(0, int(offset))])
+    with conn.cursor() as cur:
+        cur.execute(sql, tuple(params))
+        return [dict(r) for r in cur.fetchall()]
+
+
+def register_analyst_request(
+    conn,
+    *,
+    login: str,
+    display_name: str,
+    password: str,
+    registration_note: Optional[str] = None,
+    rate_limit_per_hour: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Enregistre une demande de compte analyste (pending) avec limitation de débit, sans énumération."""
+    clean_login = validate_login_format(login)
+    clean_name = (display_name or "").strip()
+    if len(clean_name) < 2 or len(clean_name) > 80:
+        raise ValueError("Le nom affiché doit contenir entre 2 et 80 caractères.")
+    clean_note = registration_note.strip() if registration_note and registration_note.strip() else None
+    if clean_note is not None and len(clean_note) > 200:
+        raise ValueError("La note d'inscription ne doit pas dépasser 200 caractères.")
+    validate_password_policy(password, login=clean_login)
+    limit = int(
+        rate_limit_per_hour
+        if rate_limit_per_hour is not None
+        else os.getenv("REGISTER_RATE_LIMIT_PER_HOUR", str(DEFAULT_REGISTER_RATE_LIMIT))
+    )
+    neutral_msg = "Si les informations sont valides, votre demande sera examinée par un administrateur."
+
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM access_log
+                WHERE action = 'register' AND created_at > NOW() - INTERVAL '1 hour';
+                """
+            )
+            if int(cur.fetchone()["cnt"]) >= limit:
+                raise RateLimitExceededError("Trop de demandes d'inscription récentes. Réessayez plus tard.")
+
+            cur.execute("SELECT analyst_id FROM analysts WHERE login = %s FOR UPDATE;", (clean_login,))
+            existing = cur.fetchone()
+            if existing is not None:
+                # Égalise le temps scrypt sans divulguer l'existence du login
+                hash_password(password)
+                cur.execute(
+                    "INSERT INTO access_log (analyst_id, action, resource, result) VALUES (NULL, 'register', 'auth:register', 'refusé');"
+                )
+                return {"accepted": True, "created": False, "message": neutral_msg}
+
+            pw_hash = hash_password(password)
+            cur.execute(
+                """
+                INSERT INTO analysts (
+                    login, display_name, role, password_hash, active, status,
+                    must_change_password, requested_at, registration_note
+                )
+                VALUES (%s, %s, 'analyst', %s, FALSE, 'pending', FALSE, NOW(), %s)
+                RETURNING analyst_id;
+                """,
+                (clean_login, clean_name, pw_hash, clean_note),
+            )
+            new_id = int(cur.fetchone()["analyst_id"])
+
+            cur.execute("SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active';")
+            for adm in cur.fetchall():
+                cur.execute(
+                    """
+                    INSERT INTO notifications (recipient_analyst_id, type, related_analyst_id)
+                    VALUES (%s, 'inscription', %s);
+                    """,
+                    (int(adm["analyst_id"]), new_id),
+                )
+
+            _record_governance_event_cur(
+                cur,
+                event_type="account_register",
+                actor=clean_login,
+                affected_counts={"analyst_id": new_id},
+                details="Demande d'inscription analyste enregistrée (statut pending).",
+            )
+            cur.execute(
+                "INSERT INTO access_log (analyst_id, action, resource, result) VALUES (NULL, 'register', 'auth:register', 'autorisé');"
+            )
+    return {"accepted": True, "created": True, "message": neutral_msg}
+
+
+def list_registrations(
+    conn,
+    *,
+    status_filter: Optional[str] = "pending",
+    limit: int = 100,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Liste les demandes d'inscription (sans exposer password_hash)."""
+    clauses = []
+    params: List[Any] = []
+    if status_filter and status_filter != "all":
+        if status_filter not in ALL_ACCOUNT_STATUSES:
+            raise ValueError(f"Statut invalide : {status_filter!r}.")
+        clauses.append("a.status = %s")
+        params.append(status_filter)
+    else:
+        clauses.append("a.requested_at IS NOT NULL")
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.extend([int(limit), max(0, int(offset))])
     with conn.cursor() as cur:
         cur.execute(
-            """
-            SELECT analyst_id, login, role, active, must_change_password,
-                   failed_attempts, locked_until, created_at
-            FROM analysts ORDER BY analyst_id ASC;
-            """
+            f"""
+            SELECT a.analyst_id, a.login, a.display_name, a.role, a.status, a.active,
+                   a.registration_note, a.requested_at, a.approved_by,
+                   adm.login AS approved_by_login, a.approved_at, a.rejection_reason
+            FROM analysts a
+            LEFT JOIN analysts adm ON adm.analyst_id = a.approved_by
+            {where_sql}
+            ORDER BY COALESCE(a.requested_at, a.created_at) DESC, a.analyst_id DESC
+            LIMIT %s OFFSET %s;
+            """,
+            tuple(params),
         )
         return [dict(r) for r in cur.fetchall()]
+
+
+def approve_registration(
+    conn,
+    *,
+    target_analyst_id: int,
+    admin_id: int,
+    admin_login: str,
+) -> Dict[str, Any]:
+    """Approuve une demande en attente au rôle analyste uniquement."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id, login, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                (int(target_analyst_id),),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise AlertNotFoundError("Demande d'inscription introuvable.")
+            if row["status"] != "pending":
+                raise InvalidTransitionError(f"Statut actuel '{row['status']}' incompatible avec une approbation.")
+            cur.execute(
+                """
+                UPDATE analysts
+                SET status = 'active', active = TRUE, role = 'analyst',
+                    approved_by = %s, approved_at = NOW(), rejection_reason = NULL
+                WHERE analyst_id = %s
+                RETURNING analyst_id, login, display_name, role, active, status, approved_at;
+                """,
+                (int(admin_id), int(target_analyst_id)),
+            )
+            updated = dict(cur.fetchone())
+            cur.execute(
+                "UPDATE notifications SET read_at = COALESCE(read_at, NOW()) WHERE related_analyst_id = %s AND type = 'inscription';",
+                (int(target_analyst_id),),
+            )
+            _record_governance_event_cur(
+                cur,
+                event_type="account_approve",
+                actor=admin_login,
+                affected_counts={"analyst_id": int(target_analyst_id)},
+                details=f"Demande approuvée au rôle analyste pour user:{int(target_analyst_id)}.",
+            )
+    return updated
+
+
+def reject_registration(
+    conn,
+    *,
+    target_analyst_id: int,
+    admin_id: int,
+    admin_login: str,
+    reason: str,
+) -> Dict[str, Any]:
+    """Rejette une demande d'inscription en attente avec motif obligatoire."""
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 3:
+        raise ValueError("Un motif de rejet (3 caractères minimum) est obligatoire.")
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                (int(target_analyst_id),),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise AlertNotFoundError("Demande d'inscription introuvable.")
+            if row["status"] != "pending":
+                raise InvalidTransitionError(f"Statut actuel '{row['status']}' incompatible avec un rejet.")
+            cur.execute(
+                """
+                UPDATE analysts
+                SET status = 'rejected', active = FALSE, rejection_reason = %s,
+                    approved_by = %s, approved_at = NOW()
+                WHERE analyst_id = %s
+                RETURNING analyst_id, login, display_name, role, active, status, rejection_reason, approved_at;
+                """,
+                (clean_reason, int(admin_id), int(target_analyst_id)),
+            )
+            updated = dict(cur.fetchone())
+            cur.execute(
+                "UPDATE notifications SET read_at = COALESCE(read_at, NOW()) WHERE related_analyst_id = %s AND type = 'inscription';",
+                (int(target_analyst_id),),
+            )
+            _record_governance_event_cur(
+                cur,
+                event_type="account_reject",
+                actor=admin_login,
+                affected_counts={"analyst_id": int(target_analyst_id)},
+                details=f"Demande rejetée pour user:{int(target_analyst_id)}.",
+            )
+    return updated
+
+
+def create_admin_by_admin(
+    conn,
+    *,
+    login: str,
+    display_name: Optional[str],
+    actor_admin_id: int,
+    actor_admin_login: str,
+    max_admins: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Crée un administrateur avec mot de passe temporaire généré une seule fois (must_change_password=True)."""
+    clean_login = validate_login_format(login)
+    clean_name = (display_name or clean_login).strip()
+    if len(clean_name) < 2 or len(clean_name) > 80:
+        raise ValueError("Le nom affiché doit contenir entre 2 et 80 caractères.")
+    temp_pw = generate_temporary_password(16, forbidden_substring=clean_login)
+    pw_hash = hash_password(temp_pw)
+    admin_cap = int(max_admins if max_admins is not None else os.getenv("MAX_ACTIVE_ADMINS", str(DEFAULT_MAX_ACTIVE_ADMINS)))
+
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active' FOR UPDATE;"
+            )
+            if len(cur.fetchall()) >= admin_cap:
+                raise AdminProtectionError(f"Plafond de {admin_cap} administrateurs actifs atteint.")
+            cur.execute(
+                """
+                INSERT INTO analysts (
+                    login, display_name, role, password_hash, active, status,
+                    must_change_password, approved_by, approved_at
+                )
+                VALUES (%s, %s, 'admin', %s, TRUE, 'active', TRUE, %s, NOW())
+                RETURNING analyst_id, login, display_name, role, active, status,
+                          must_change_password, created_at;
+                """,
+                (clean_login, clean_name, pw_hash, int(actor_admin_id)),
+            )
+            created = dict(cur.fetchone())
+            _record_governance_event_cur(
+                cur,
+                event_type="admin_create",
+                actor=actor_admin_login,
+                affected_counts={"analyst_id": int(created["analyst_id"])},
+                details=f"Création administrateur user:{created['analyst_id']} (mot de passe temporaire jamais journalisé).",
+            )
+    return {"user": created, "temporary_password": temp_pw}
 
 
 def update_user_admin(
     conn,
     *,
     target_analyst_id: int,
+    actor_admin_id: Optional[int] = None,
+    actor_admin_login: str = "admin",
     active: Optional[bool] = None,
     role: Optional[str] = None,
     reset_password: Optional[str] = None,
+    max_admins: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Met à jour un compte (activation, rôle, réinitialisation avec changement obligatoire)."""
+    """Met à jour un compte en protégeant le dernier administrateur actif, le plafond admin et l'auto-modification."""
     if role is not None and role not in ALL_ROLES:
         raise ValueError(f"Rôle invalide : {role!r} (autorisés : {list(ALL_ROLES)}).")
-    if reset_password is not None:
-        validate_password_policy(reset_password)
+    if actor_admin_id is not None and int(target_analyst_id) == int(actor_admin_id):
+        if role is not None or active is not None:
+            raise AdminProtectionError("Un administrateur ne peut pas modifier son propre rôle ni son propre statut.")
+
+    admin_cap = int(max_admins if max_admins is not None else os.getenv("MAX_ACTIVE_ADMINS", str(DEFAULT_MAX_ACTIVE_ADMINS)))
+
     with conn.transaction():
         with conn.cursor() as cur:
-            cur.execute("SELECT analyst_id FROM analysts WHERE analyst_id = %s FOR UPDATE;", (int(target_analyst_id),))
-            if cur.fetchone() is None:
+            cur.execute(
+                "SELECT analyst_id, login, role, active, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                (int(target_analyst_id),),
+            )
+            target_row = cur.fetchone()
+            if target_row is None:
                 raise AlertNotFoundError("Utilisateur introuvable.")
+
+            if reset_password is not None:
+                validate_password_policy(reset_password, login=target_row["login"])
+
+            cur.execute(
+                "SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active' FOR UPDATE;"
+            )
+            active_admin_ids = {int(r["analyst_id"]) for r in cur.fetchall()}
+
+            target_is_active_admin = int(target_analyst_id) in active_admin_ids
+            will_deactivate = active is False
+            will_demote = role is not None and role != "admin"
+            if target_is_active_admin and (will_deactivate or will_demote) and len(active_admin_ids) <= 1:
+                raise AdminProtectionError(
+                    "Impossible de désactiver, rétrograder ou supprimer le dernier administrateur actif."
+                )
+
+            will_be_active = active if active is not None else (bool(target_row["active"]) and target_row["status"] == "active")
+            will_be_admin = (role or target_row["role"]) == "admin"
+            if will_be_admin and will_be_active and not target_is_active_admin:
+                if len(active_admin_ids) >= admin_cap:
+                    raise AdminProtectionError(f"Plafond de {admin_cap} administrateurs actifs atteint.")
+
             if active is not None:
+                new_status = "active" if bool(active) else "disabled"
                 cur.execute(
-                    "UPDATE analysts SET active = %s WHERE analyst_id = %s;",
-                    (bool(active), int(target_analyst_id)),
+                    "UPDATE analysts SET active = %s, status = %s WHERE analyst_id = %s;",
+                    (bool(active), new_status, int(target_analyst_id)),
                 )
             if role is not None:
                 cur.execute(
@@ -644,12 +1233,100 @@ def update_user_admin(
                     """
                     UPDATE analysts
                     SET password_hash = %s, must_change_password = TRUE,
-                        failed_attempts = 0, locked_until = NULL
+                        failed_attempts = 0, locked_until = NULL, password_changed_at = NULL
                     WHERE analyst_id = %s;
                     """,
                     (hash_password(reset_password), int(target_analyst_id)),
                 )
+            _record_governance_event_cur(
+                cur,
+                event_type="admin_update",
+                actor=actor_admin_login,
+                affected_counts={"analyst_id": int(target_analyst_id)},
+                details=f"Mise à jour compte user:{int(target_analyst_id)} (active={active}, role={role}, pw_reset={reset_password is not None}).",
+            )
     return get_user_by_id(conn, int(target_analyst_id))
+
+
+def delete_user_admin(
+    conn,
+    *,
+    target_analyst_id: int,
+    actor_admin_id: int,
+    actor_admin_login: str,
+) -> Dict[str, Any]:
+    """Supprime un compte hors dernier admin et hors auto-suppression (bloqué si référencé par des escalades)."""
+    if int(target_analyst_id) == int(actor_admin_id):
+        raise AdminProtectionError("Impossible de supprimer son propre compte administrateur.")
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id, role, active, status FROM analysts WHERE analyst_id = %s FOR UPDATE;",
+                (int(target_analyst_id),),
+            )
+            target_row = cur.fetchone()
+            if target_row is None:
+                raise AlertNotFoundError("Utilisateur introuvable.")
+            cur.execute(
+                "SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active' FOR UPDATE;"
+            )
+            active_admin_ids = {int(r["analyst_id"]) for r in cur.fetchall()}
+            if int(target_analyst_id) in active_admin_ids and len(active_admin_ids) <= 1:
+                raise AdminProtectionError(
+                    "Impossible de désactiver, rétrograder ou supprimer le dernier administrateur actif."
+                )
+            _record_governance_event_cur(
+                cur,
+                event_type="admin_delete",
+                actor=actor_admin_login,
+                affected_counts={"analyst_id": int(target_analyst_id)},
+                details=f"Suppression compte user:{int(target_analyst_id)}.",
+            )
+            cur.execute("DELETE FROM analysts WHERE analyst_id = %s;", (int(target_analyst_id),))
+    return {"deleted_analyst_id": int(target_analyst_id)}
+
+
+def reset_admin_password_cli(
+    conn,
+    *,
+    login: str,
+    new_password: str,
+    actor: str = "cli_secours",
+    must_change_password: bool = True,
+) -> Dict[str, Any]:
+    """Commande technique de secours : lève le verrouillage et réinitialise le mot de passe d'un administrateur."""
+    clean_login = (login or "").strip()
+    validate_password_policy(new_password, login=clean_login)
+    new_hash = hash_password(new_password)
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT analyst_id, role FROM analysts WHERE login = %s FOR UPDATE;",
+                (clean_login,),
+            )
+            row = cur.fetchone()
+            if row is None or row["role"] != "admin":
+                raise AlertNotFoundError("Compte administrateur introuvable.")
+            cur.execute(
+                """
+                UPDATE analysts
+                SET password_hash = %s, failed_attempts = 0, locked_until = NULL,
+                    active = TRUE, status = 'active', must_change_password = %s,
+                    password_changed_at = NOW()
+                WHERE analyst_id = %s
+                RETURNING analyst_id, login, role, active, status, must_change_password;
+                """,
+                (new_hash, bool(must_change_password), int(row["analyst_id"])),
+            )
+            updated = dict(cur.fetchone())
+            _record_governance_event_cur(
+                cur,
+                event_type="admin_password_reset",
+                actor=actor,
+                affected_counts={"analyst_id": int(updated["analyst_id"])},
+                details=f"Réinitialisation technique et déverrouillage administrateur user:{updated['analyst_id']}.",
+            )
+    return updated
 
 
 # --- Journal d'accès RGPD (access_log) --------------------------------------
@@ -675,8 +1352,8 @@ def log_access(
             )
 
 
-def list_access_logs(conn, limit: int = 200) -> List[Dict[str, Any]]:
-    """Retourne les entrées récentes de access_log."""
+def list_access_logs(conn, limit: int = 200, offset: int = 0) -> List[Dict[str, Any]]:
+    """Retourne les entrées récentes de access_log paginées."""
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -684,9 +1361,9 @@ def list_access_logs(conn, limit: int = 200) -> List[Dict[str, Any]]:
             FROM access_log l
             LEFT JOIN analysts a ON a.analyst_id = l.analyst_id
             ORDER BY l.created_at DESC, l.log_id DESC
-            LIMIT %s;
+            LIMIT %s OFFSET %s;
             """,
-            (int(limit),),
+            (int(limit), max(0, int(offset))),
         )
         return [dict(r) for r in cur.fetchall()]
 
@@ -701,8 +1378,9 @@ def list_alerts_for_actor(
     decision: Optional[str] = None,
     analyst_filter: Optional[str] = None,
     limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[Dict[str, Any]]:
-    """Liste les alertes visibles selon le rôle (analyste : non attribuées + les siennes)."""
+    """Liste les alertes visibles selon le rôle avec pagination (analyste : non attribuées + les siennes)."""
     if status is not None and status not in ALL_STATUSES:
         raise ValueError(f"Statut inconnu : {status!r}")
     if decision is not None and decision not in ALERT_DECISIONS:
@@ -730,6 +1408,9 @@ def list_alerts_for_actor(
     if limit is not None:
         sql += " LIMIT %s"
         params.append(int(limit))
+    if offset and int(offset) > 0:
+        sql += " OFFSET %s"
+        params.append(int(offset))
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return [dict(r) for r in cur.fetchall()]
@@ -956,8 +1637,8 @@ def get_stats_for_analyst(conn, analyst_login: str) -> Dict[str, Any]:
     return counts
 
 
-def list_events_for_analyst(conn, analyst_login: str, limit: int = 200) -> List[Dict[str, Any]]:
-    """Historique des actions de l'analyste connecté uniquement."""
+def list_events_for_analyst(conn, analyst_login: str, limit: int = 200, offset: int = 0) -> List[Dict[str, Any]]:
+    """Historique paginé des actions de l'analyste connecté uniquement."""
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -966,16 +1647,16 @@ def list_events_for_analyst(conn, analyst_login: str, limit: int = 200) -> List[
             JOIN alerts a ON a.alert_id = e.alert_id
             WHERE e.analyst = %s OR a.analyst = %s
             ORDER BY e.created_at DESC, e.event_id DESC
-            LIMIT %s;
+            LIMIT %s OFFSET %s;
             """,
-            (analyst_login, analyst_login, int(limit)),
+            (analyst_login, analyst_login, int(limit), max(0, int(offset))),
         )
         return [dict(r) for r in cur.fetchall()]
 
 
 # --- Signalements (escalations) & notifications ------------------------------
-def list_escalations_for_analyst(conn, analyst_id: int) -> List[Dict[str, Any]]:
-    """L'analyste ne voit que le statut et la décision de SES signalements."""
+def list_escalations_for_analyst(conn, analyst_id: int, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """L'analyste ne voit que le statut et la décision de SES signalements (paginé)."""
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -984,15 +1665,16 @@ def list_escalations_for_analyst(conn, analyst_id: int) -> List[Dict[str, Any]]:
             FROM escalations e
             JOIN alerts a ON a.alert_id = e.alert_id
             WHERE e.reported_by = %s
-            ORDER BY e.created_at DESC, e.escalation_id DESC;
+            ORDER BY e.created_at DESC, e.escalation_id DESC
+            LIMIT %s OFFSET %s;
             """,
-            (int(analyst_id),),
+            (int(analyst_id), int(limit), max(0, int(offset))),
         )
         return [dict(r) for r in cur.fetchall()]
 
 
-def list_escalations_admin(conn, status: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Liste complète des signalements pour l'administrateur."""
+def list_escalations_admin(conn, status: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """Liste paginée des signalements pour l'administrateur."""
     if status is not None and status not in ESCALATION_STATUSES:
         raise ValueError(f"Statut escalation invalide : {status!r}")
     sql = """
@@ -1009,7 +1691,8 @@ def list_escalations_admin(conn, status: Optional[str] = None) -> List[Dict[str,
     if status is not None:
         sql += " WHERE e.status = %s"
         params.append(status)
-    sql += " ORDER BY e.created_at DESC, e.escalation_id DESC;"
+    sql += " ORDER BY e.created_at DESC, e.escalation_id DESC LIMIT %s OFFSET %s;"
+    params.extend([int(limit), max(0, int(offset))])
     with conn.cursor() as cur:
         cur.execute(sql, params)
         return [dict(r) for r in cur.fetchall()]
@@ -1098,10 +1781,17 @@ def count_unread_notifications(conn, admin_id: int) -> int:
         return int(cur.fetchone()["cnt"])
 
 
-def list_notifications_admin(conn, admin_id: int, unread_only: bool = False) -> List[Dict[str, Any]]:
-    """Liste les notifications d'un administrateur (escalades et dérives)."""
+def list_notifications_admin(
+    conn,
+    admin_id: int,
+    unread_only: bool = False,
+    limit: int = 100,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Liste paginée des notifications d'un administrateur (escalades, dérives et inscriptions)."""
     sql = """
-        SELECT n.notification_id, n.escalation_id, n.drift_report_id, n.type, n.created_at, n.read_at,
+        SELECT n.notification_id, n.escalation_id, n.drift_report_id, n.related_analyst_id,
+               n.type, n.created_at, n.read_at,
                e.alert_id, e.status AS escalation_status, e.reason
         FROM notifications n
         LEFT JOIN escalations e ON e.escalation_id = n.escalation_id
@@ -1109,9 +1799,9 @@ def list_notifications_admin(conn, admin_id: int, unread_only: bool = False) -> 
     """
     if unread_only:
         sql += " AND n.read_at IS NULL"
-    sql += " ORDER BY n.created_at DESC, n.notification_id DESC;"
+    sql += " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s OFFSET %s;"
     with conn.cursor() as cur:
-        cur.execute(sql, (int(admin_id),))
+        cur.execute(sql, (int(admin_id), int(limit), max(0, int(offset))))
         return [dict(r) for r in cur.fetchall()]
 
 

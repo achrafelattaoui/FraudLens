@@ -263,14 +263,17 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
 
 * **Scénario complet de démonstration (`scripts/demo.ps1`)** :
   ```powershell
-  .\scripts\demo.ps1           # démo standard (500 tx à 20 msg/s)
-  .\scripts\demo.ps1 -Rapide   # démo rapide < 2 min (200 tx, sans redémarrer les services sains)
+  .\scripts\demo.ps1                        # démo standard (500 tx à 20 msg/s)
+  .\scripts\demo.ps1 -Rapide -SetupAccounts # démo rapide + création masquée (2 admins + 2 analystes dont 1 inscrit)
   ```
   1. Vérifie les ressources au démarrage (affiche la RAM libre et **refuse de démarrer** si l'espace libre sur `C:` est inférieur à `8 Go`), sans jamais lancer `--build` ni `-v`.
-  2. Remet à zéro la démonstration (`python -m scripts.reset_demo --confirm` avec `ENVIRONMENT=dev` : PostgreSQL, mart applicatif Delta et CDC brut, sans toucher aux tables de transactions — y compris en mode `-Rapide`).
+  2. Remet à zéro la démonstration (`python -m scripts.reset_demo --confirm` avec `ENVIRONMENT=dev` : PostgreSQL, mart applicatif Delta et CDC brut, sans toucher aux tables de transactions ni aux comptes `analysts`).
   3. Démarre ou vérifie les micro-services nécessaires sans `-v` (`base`, `cdc`, `bi`, `app`, `streaming` ; `--no-recreate` en `-Rapide`).
   4. Enregistre le connecteur Debezium (`src.streaming.cdc_setup`) et rejoue `500` transactions de test à `20 msg/s` (`200` en `-Rapide`, `step >= 551`).
-  5. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8000/docs`, Grafana, Airflow) et la liste des comptes à créer en saisie masquée (`python -m src.api.create_admin` puis analystes via l'interface Admin).
+  5. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8001/health`, `127.0.0.1:8000/docs`, Grafana, Airflow) et propose [setup_demo_accounts.py](src/api/setup_demo_accounts.py) (`2` admins principal/secours + `2` analystes dont `1` via demande d'inscription approuvée).
+
+> **Console de développement (`src/cli/console.py`)** : réservée au développement local (`ENVIRONMENT=dev` obligatoire) ; refuse de démarrer dans tout autre environnement.
+> **Sécurité & performance API** : voir [docs/securite.md](docs/securite.md) (modèle de menaces, `pip-audit`, en-têtes HTTP, pool `psycopg_pool`, index `020` et benchmark `20` utilisateurs).
 
 > **Gestion des fichiers temporaires Spark** : [spark_session.py](src/streaming/spark_session.py) dirige `spark.local.dir` vers `.spark_tmp/` (ignoré par Git), supprime le répertoire de session à l'arrêt normal (`atexit`) et purge au démarrage les dossiers plus vieux d'un jour après un arrêt brutal.
 
@@ -286,4 +289,4 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
 5. **Résultats et limites assumées** :
    - **Synthèse chiffrée complète & liste « À NE PAS affirmer »** : voir [docs/resultats.md](docs/resultats.md), [docs/resultats_full_test.md](docs/resultats_full_test.md) et les figures générées ([docs/figures/SOURCES.md](docs/figures/SOURCES.md)).
    - **Limites principales** : PaySim est un simulateur (`8 213` fraudes au total ; `117` en test sur l'échantillon `318 131` lignes, `2 148` en test complet `196 601` lignes où `XGBoost @production` obtient `PR-AUC = 0,9954` et `0,00` unité monétaire manquée vs `547,72 M` pour la règle simple exacte, mais `XGBoost A1` sans soldes chute à `0,3845` de rappel sur `CASH_OUT`) ; les étiquettes tardives en batch sont simulées ; Apache Superset et OpenMetadata ne sont pas déployés en conteneur sur cette machine (remplacés par la page BI intégrée + Grafana `6/6` panneaux et le catalogue léger) ; l'exécution complète `6 362 620` lignes s'est arrêtée en Silver hybride au timeout de `900,0 s` (`lakehouse_full/`).
-   - **Documents de clôture** : [docs/resultats.md](docs/resultats.md), [docs/resultats_full_test.md](docs/resultats_full_test.md), [docs/rapport_plan.md](docs/rapport_plan.md), [docs/soutenance_plan.md](docs/soutenance_plan.md), [docs/demo_checklist.md](docs/demo_checklist.md), [docs/captures_a_prendre.md](docs/captures_a_prendre.md), [docs/contribution.md](docs/contribution.md), [docs/questions_jury.md](docs/questions_jury.md), [docs/conformite_cahier.md](docs/conformite_cahier.md).
+   - **Documents de clôture** : [docs/securite.md](docs/securite.md), [docs/resultats.md](docs/resultats.md), [docs/resultats_full_test.md](docs/resultats_full_test.md), [docs/rapport_plan.md](docs/rapport_plan.md), [docs/soutenance_plan.md](docs/soutenance_plan.md), [docs/demo_checklist.md](docs/demo_checklist.md), [docs/captures_a_prendre.md](docs/captures_a_prendre.md), [docs/contribution.md](docs/contribution.md), [docs/questions_jury.md](docs/questions_jury.md), [docs/conformite_cahier.md](docs/conformite_cahier.md).

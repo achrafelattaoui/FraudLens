@@ -10,6 +10,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SPARK_LOCAL_IP=127.0.0.1 \
     PATH="/opt/fraudlens-venv/bin:${PATH}"
 
-RUN mkdir -p /app /root/.ivy2
+RUN mkdir -p /app /root/.ivy2 && /opt/fraudlens-venv/bin/pip install --no-cache-dir psycopg_pool==3.3.4
 WORKDIR /app
 ENTRYPOINT []

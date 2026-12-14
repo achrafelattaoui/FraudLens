@@ -464,3 +464,65 @@ def test_ui_routes_auth_and_api_urls_separately(monkeypatch):
     ]
 
 
+def test_login_tabs_registration_and_registrations_page_rbac(monkeypatch):
+    """Onglets Connexion (analyste/admin), formulaire demande de compte et accès admin uniquement aux demandes."""
+    from streamlit.testing.v1 import AppTest
+
+    captured = []
+
+    def _mock_s2_api(method, path, **kwargs):
+        captured.append((method, path, kwargs.get("json_body")))
+        if path == "/auth/register":
+            return {"message": "Si les informations sont valides, votre demande sera examinée par un administrateur."}
+        if path == "/admin/registrations":
+            return {
+                "registrations": [
+                    {
+                        "analyst_id": 9,
+                        "login": "jdupont",
+                        "display_name": "Jean Dupont",
+                        "role": "analyst",
+                        "status": "pending",
+                        "registration_note": "Équipe SOC",
+                    }
+                ],
+                "count": 1,
+            }
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_s2_api)
+
+    # 1. Page de connexion : deux onglets et formulaire d'inscription
+    at_login = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at_login.run()
+    tab_labels = [t.label for t in at_login.tabs]
+    assert "Espace analyste" in tab_labels
+    assert "Espace administrateur" in tab_labels
+    assert any("Demander un compte" in e.label for e in at_login.expander)
+
+    # Soumission de demande d'inscription (widgets du formulaire d'inscription)
+    at_login.text_input(key="reg_login").set_value("jdupont").run()
+    at_login.text_input(key="reg_name").set_value("Jean Dupont").run()
+    at_login.text_input(key="reg_pw").set_value("StrongRegisterPass!2026#1").run()
+    at_login.text_input(key="reg_pw2").set_value("StrongRegisterPass!2026#1").run()
+    reg_btn = [b for b in at_login.button if "Envoyer la demande" in b.label][0]
+    reg_btn.click().run()
+    assert any(p == "/auth/register" for _, p, _ in captured)
+    assert any("examinée" in s.value for s in at_login.success)
+
+    # 2. Page Demandes d'inscription : refusée à l'analyste, accessible à l'administrateur
+    at_an_reg = AppTest.from_string("from src.ui.app import page_admin_registrations\npage_admin_registrations()", default_timeout=15)
+    at_an_reg.session_state["auth_token"] = "tok_an"
+    at_an_reg.session_state["auth_user"] = {"analyst_id": 2, "login": "analyst1", "role": "analyst", "must_change_password": False}
+    at_an_reg.run()
+    assert any("administrateur" in e.value.lower() for e in at_an_reg.error)
+
+    at_adm_reg = AppTest.from_string("from src.ui.app import page_admin_registrations\npage_admin_registrations()", default_timeout=15)
+    at_adm_reg.session_state["auth_token"] = "tok_adm"
+    at_adm_reg.session_state["auth_user"] = {"analyst_id": 1, "login": "adm1", "role": "admin", "must_change_password": False}
+    at_adm_reg.run()
+    assert any("Demandes d'inscription" in h.value for h in at_adm_reg.header)
+    assert any("Approuver" in b.label for b in at_adm_reg.button)
+
+
+

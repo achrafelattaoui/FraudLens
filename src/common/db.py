@@ -5,14 +5,21 @@ jamais exposer ni journaliser le mot de passe. Le nom de base peut être
 surchargé (`dbname=`) pour les tests, qui utilisent une base séparée.
 """
 
+import atexit
 from contextlib import contextmanager
 import os
 import re
-from typing import Iterator, Optional
+import threading
+from typing import Dict, Iterator, Optional, Tuple
 
 from dotenv import load_dotenv
 import psycopg
 from psycopg.rows import dict_row
+
+try:
+    from psycopg_pool import ConnectionPool
+except ImportError:
+    ConnectionPool = None  # type: ignore[misc, assignment]
 
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -96,6 +103,62 @@ def get_postgres_conninfo(
     )
 
 
+_POOL_LOCK = threading.Lock()
+_POOLS: Dict[Tuple[str, str, bool], "ConnectionPool"] = {}
+
+
+def _is_pool_enabled(explicit: Optional[bool] = None) -> bool:
+    if explicit is not None:
+        return bool(explicit) and ConnectionPool is not None
+    return ConnectionPool is not None and os.getenv("PG_USE_POOL", "1").strip().lower() in ("1", "true", "yes", "on")
+
+
+def close_all_pools() -> None:
+    """Ferme proprement tous les pools PostgreSQL ouverts."""
+    with _POOL_LOCK:
+        for pool in list(_POOLS.values()):
+            try:
+                pool.close()
+            except Exception:
+                pass
+        _POOLS.clear()
+
+
+atexit.register(close_all_pools)
+
+
+def get_connection_pool(
+    *,
+    dbname: Optional[str] = None,
+    autocommit: bool = False,
+    role: Optional[str] = None,
+) -> "ConnectionPool":
+    """Retourne un pool psycopg_pool partagé et thread-safe pour (base, rôle, autocommit)."""
+    if ConnectionPool is None:
+        raise RuntimeError("psycopg_pool n'est pas installé dans cet environnement.")
+    load_dotenv()
+    target_db = dbname or os.getenv("POSTGRES_DB") or ""
+    key = (target_db, role or "owner", bool(autocommit))
+    with _POOL_LOCK:
+        pool = _POOLS.get(key)
+        if pool is None or pool.closed:
+            conninfo = get_postgres_conninfo(dbname=dbname, role=role)
+            min_size = max(1, int(os.getenv("PG_POOL_MIN_SIZE", "2")))
+            max_size = max(min_size, int(os.getenv("PG_POOL_MAX_SIZE", "12")))
+            timeout = float(os.getenv("PG_POOL_TIMEOUT", "10.0"))
+            pool = ConnectionPool(
+                conninfo=conninfo,
+                min_size=min_size,
+                max_size=max_size,
+                timeout=timeout,
+                kwargs={"autocommit": autocommit, "row_factory": dict_row},
+                open=True,
+            )
+            pool.wait(timeout=timeout)
+            _POOLS[key] = pool
+        return pool
+
+
 @contextmanager
 def get_connection(
     *,
@@ -104,8 +167,15 @@ def get_connection(
     row_factory=dict_row,
     search_path: Optional[str] = None,
     role: Optional[str] = None,
+    use_pool: Optional[bool] = None,
 ) -> Iterator[psycopg.Connection]:
-    """Ouvre une connexion psycopg v3 vers PostgreSQL et la ferme proprement."""
+    """Emprunte une connexion du pool psycopg_pool (ou ouvre une connexion dédiée si search_path/PG_USE_POOL=0)."""
+    if _is_pool_enabled(use_pool) and search_path is None and row_factory is dict_row:
+        pool = get_connection_pool(dbname=dbname, autocommit=autocommit, role=role)
+        with pool.connection() as conn:
+            yield conn
+        return
+
     conninfo = get_postgres_conninfo(dbname=dbname, role=role)
     conn = psycopg.connect(conninfo, autocommit=autocommit, row_factory=row_factory)
     try:

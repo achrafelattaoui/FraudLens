@@ -1,21 +1,19 @@
 # Checklist de Démonstration (5 minutes) & Plan B — FraudLens
 
-> Prérequis vérifié : les `11` conteneurs persistants (`postgres`, `kafka`, `debezium-connect`, `grafana`, `api`, `ui`, `scoring`, `cdc-job`, `airflow-postgres`, `airflow-webserver`, `airflow-scheduler`) sont configurés avec **`restart: unless-stopped`** dans [docker-compose.yml](../docker-compose.yml) (le job ponctuel `airflow-init` reste à `restart: "no"`). Au redémarrage de la machine, dès que Docker Desktop démarre, les services redémarrent automatiquement.
+> Prérequis vérifié : les `12` conteneurs persistants (`postgres`, `kafka`, `debezium-connect`, `grafana`, `auth`, `api`, `ui`, `scoring`, `cdc-job`, `airflow-postgres`, `airflow-webserver`, `airflow-scheduler`) sont configurés avec **`restart: unless-stopped`** dans [docker-compose.yml](../docker-compose.yml) (le job ponctuel `airflow-init` reste à `restart: "no"`). `reset_demo` remet à zéro les alertes et le mart applicatif **sans jamais supprimer `analysts`**.
 
 ---
 
 ## 1. Préparation avant d'entrer en salle (H-10 min)
 
-1. Vérifier les ressources (`C:` >= `8 Go` requis par `demo.ps1`, recommandé >= `15 Go`) et lancer la remise à zéro + rejeu rapide :
+1. Vérifier les ressources (`C:` >= `8 Go` requis par `demo.ps1`, recommandé >= `15 Go`) et lancer la remise à zéro + rejeu rapide + création interactive masquée des `4` comptes (`admin_principal`, `admin_secours`, `analyst_soc1`, `analyst_inscrit`) :
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\demo.ps1 -Rapide
+   powershell -ExecutionPolicy Bypass -File .\scripts\demo.ps1 -Rapide -SetupAccounts
    ```
-2. Créer les comptes **en saisie masquée** (aucun compte par défaut, aucun mot de passe affiché) :
-   - Compte administrateur :
-     ```powershell
-     .\.venv\Scripts\python.exe -m src.api.create_admin
-     ```
-   - Ouvrir `http://127.0.0.1:8501`, se connecter avec le compte administrateur (`role = admin`), aller dans **Utilisateurs**, et créer au moins un compte `analyst` (12 caractères min., `must_change_password = true` actif par défaut).
+2. Ce parcours crée (mots de passe **saisis**, jamais affichés) :
+   - **2 administrateurs** (`admin_principal` via CLI/admin, puis `admin_secours` avec `must_change_password = true`, max `3` admins actifs),
+   - **2 analystes** : un créé directement et un second passant par une **demande d'inscription** (`POST /auth/register`, statut `pending`) **approuvée par l'administrateur** (réauthentifié) au rôle `analyst`.
+   - En alternative manuelle : `.\.venv\Scripts\python.exe -m src.api.create_admin`, puis formulaire **Demander un compte** dans l'onglet **Espace analyste** de `http://127.0.0.1:8501` et approbation dans **Demandes d'inscription**.
 
 ---
 
@@ -23,11 +21,11 @@
 
 | Temps | Étape | Action exacte | Résultat attendu |
 | :---: | :--- | :--- | :--- |
-| **0:00 – 0:45** | **1. État du système & Modèle verrouillé** | En session `admin`, ouvrir **État du système** puis **Modèle en production** (`http://127.0.0.1:8501`). | Tous les services (`Kafka`, `PostgreSQL`, `API`, `Debezium`, `Airflow`) s'affichent sains. **Modèle en production** montre en lecture seule `xgboost v3` (`@production`), `13` variables actives et les seuils de `model_settings` — **aucun sélecteur manuel**. |
-| **0:45 – 1:15** | **2. Connexion analyste & changement de mot de passe** | Se déconnecter, puis ouvrir `http://127.0.0.1:8501` avec le compte `analyst` créé précédemment. | L'écran obligatoire **Changement de mot de passe** (>= 12 caractères) s'affiche à la 1re connexion ; le jeton JWT reste uniquement en session Streamlit (absent de l'URL). |
-| **1:15 – 2:00** | **3. Séparation des rôles (sécurité)** | Observer la barre latérale du compte analyste et tenter d'accéder directement à une page admin. | **Aucune page admin visible** dans `st.navigation` ; côté API FastAPI (`127.0.0.1:8000`), toutes les routes admin (`25/25`) renvoient `HTTP 403` et sont journalisées dans `access_log`. |
-| **2:00 – 3:15** | **4. File d'alertes, explication TreeSHAP & confirmation** | Sur **Mes alertes**, ouvrir une alerte `bloquer simulé` ou `vérifier`, lire l'explication, cliquer **Prendre en charge**, saisir un commentaire (en respectant l'avertissement `ne saisissez aucun identifiant ou nom`), puis **Confirmer fraude**. | Le détail affiche `Facteurs de risque`, `Facteurs rassurants`, les 3 variables principales et la mention `contributions du modèle, pas une preuve de fraude`. Le statut passe à `confirmée` et une escalation + notification administrateur sont créées dans la même transaction PostgreSQL. |
-| **3:15 – 4:15** | **5. Notification & traitement administrateur** | Se reconnecter en `admin`, ouvrir **Fraudes signalées**. | Le compteur de notifications non lues apparaît ; l'administrateur prend en charge le signalement (`en_traitement`) puis le clôture (`traitée`, décision `blocage_confirmé` + commentaire obligatoire). |
+| **0:00 – 0:45** | **1. État du système & Modèle verrouillé** | Se connecter sur l'onglet **Espace administrateur** (`admin_principal`), ouvrir **État du système** puis **Modèle en production** (`http://127.0.0.1:8501`). | Tous les services (`Kafka`, `PostgreSQL`, `Auth`, `API`, `Debezium`, `Airflow`, `Grafana`) s'affichent sains. **Modèle en production** montre en lecture seule `xgboost v3` (`@production`), `13` variables actives et les seuils de `model_settings`. |
+| **0:45 – 1:30** | **2. Inscription analyste & approbation admin** | Montrer une demande déposée depuis l'onglet **Espace analyste** → *Demander un compte* (l'onglet Admin n'a aucun lien d'inscription), valider la **réauthentification** sur **Demandes d'inscription**, puis approuver au rôle `analyst`. | L'analyste approuvé passe à `active` (rôle `analyst` uniquement) ; toute tentative de connexion d'un analyste via l'onglet **Espace administrateur** échoue à l'identique d'un mauvais mot de passe. |
+| **1:30 – 2:15** | **3. Séparation des rôles & déconnexion révoquée** | Se connecter comme analyste sur l'onglet **Espace analyste**, changer le mot de passe si demandé, vérifier la barre latérale puis la révocation JWT en se déconnectant (`POST /auth/logout`). | **Aucune page admin visible** dans `st.navigation` ; côté serveur (`8000`/`8001`), toutes les routes admin renvoient `HTTP 403` et la déconnexion révoque immédiatement le `jti` en base. |
+| **2:15 – 3:30** | **4. File d'alertes, explication TreeSHAP & confirmation** | Sur **Mes alertes**, ouvrir une alerte `bloquer simulé` ou `vérifier`, lire l'explication, cliquer **Prendre en charge**, saisir un commentaire (en respectant l'avertissement RGPD), puis **Confirmer la fraude**. | Le détail affiche `Facteurs de risque`, les 3 variables principales et la mention `contributions du modèle, pas une preuve de fraude`. Le statut passe à `confirmée` et une escalation + notification administrateur sont créées dans la même transaction PostgreSQL. |
+| **3:30 – 4:15** | **5. Notification & traitement administrateur** | Se reconnecter en `admin` (ou tester `admin_secours`), ouvrir **Fraudes signalées** et **Utilisateurs** (montrer la règle du dernier administrateur). | Le compteur de notifications non lues apparaît ; l'administrateur prend en charge puis clôture le signalement (`traitée`). |
 | **4:15 – 5:00** | **6. Supervision Grafana (et BI intégrée)** | Ouvrir `http://127.0.0.1:3000` (dashboard *FraudLens - Supervision Pipeline et Modele*, identifiant `GRAFANA_ADMIN_USER` saisi). | Les `6` panneaux répondent `HTTP 200` avec données (`Débit`, `Latence`, `Retard Kafka`, `Alertes` en unités monétaires via `mart.fact_alerts`, `batch_runs`, `drift_reports`) sous le rôle lecture seule `fraudlens_grafana`. |
 
 ---

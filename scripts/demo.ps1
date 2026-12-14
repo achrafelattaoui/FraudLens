@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Script unifié de démonstration FraudLens :
     - Vérifie >= 8 Go libres sur C: et affiche la mémoire RAM disponible (refus sinon).
@@ -14,7 +14,8 @@ param(
     [int]$MinStep = 551,
     [int]$WaitScoringTimeoutSec = 60,
     [int]$WaitAlertsTimeoutSec = 90,
-    [switch]$Rapide
+    [switch]$Rapide,
+    [switch]$SetupAccounts
 )
 
 $ErrorActionPreference = "Stop"
@@ -133,18 +134,26 @@ with get_connection(role='scoring') as c:
 
     $UiUrl = if ($env:FRAUDLENS_UI_ORIGIN) { $env:FRAUDLENS_UI_ORIGIN } else { "http://127.0.0.1:8501" }
     $ApiUrl = if ($env:FRAUDLENS_API_URL) { $env:FRAUDLENS_API_URL } else { "http://127.0.0.1:8000" }
+    $AuthUrl = if ($env:FRAUDLENS_AUTH_URL) { $env:FRAUDLENS_AUTH_URL } else { "http://127.0.0.1:8001" }
     $GrafanaUrl = if ($env:GRAFANA_URL) { $env:GRAFANA_URL } else { "http://127.0.0.1:3000" }
     $AirflowUrl = if ($env:AIRFLOW_WEBSERVER_URL) { $env:AIRFLOW_WEBSERVER_URL } else { "http://127.0.0.1:8080" }
+
+    if ($SetupAccounts) {
+        Write-Host "`nCréation des comptes (2 administrateurs principal/secours + 2 analystes dont 1 via inscription)..." -ForegroundColor Cyan
+        & $PythonBin -m src.api.setup_demo_accounts
+        if ($LASTEXITCODE -ne 0) { throw "Échec setup_demo_accounts (code $LASTEXITCODE)." }
+    }
 
     $DemoTimer.Stop()
     Write-Host ("`nDémonstration prête — Durée totale mesurée : {0:N1} s" -f $DemoTimer.Elapsed.TotalSeconds) -ForegroundColor Green
     Write-Host "  - Interface Streamlit : $UiUrl"
+    Write-Host "  - Auth Microservice   : $AuthUrl/health"
     Write-Host "  - API FastAPI         : $ApiUrl/docs"
     Write-Host "  - Grafana             : $GrafanaUrl"
     Write-Host "  - Airflow (si actif)  : $AirflowUrl"
-    Write-Host "`nComptes à créer (mots de passe saisis en mode masqué, jamais affichés ; aucun compte par défaut) :" -ForegroundColor Yellow
-    Write-Host "  - 1 administrateur (rôle admin) : $PythonBin -m src.api.create_admin"
-    Write-Host "  - 2 analystes (rôle analyst)    : via l'interface Admin -> Utilisateurs (12 caractères min., changement obligatoire au 1er login)"
+    Write-Host "`nComptes de démonstration (mots de passe saisis en mode masqué, jamais affichés ; préservés par reset_demo) :" -ForegroundColor Yellow
+    Write-Host "  - Création guidée (2 admins + 2 analystes dont 1 inscrit) : .\scripts\demo.ps1 -Rapide -SetupAccounts (ou $PythonBin -m src.api.setup_demo_accounts)"
+    Write-Host "  - Premier administrateur seul : $PythonBin -m src.api.create_admin | Secours verrouillage : $PythonBin -m src.api.reset_admin_password"
 }
 finally {
     Pop-Location

@@ -83,9 +83,9 @@ def _seed_sample_alerts(conn):
     return [a["alert_id"] for a in alerts]
 
 
-def _login(client: TestClient, login: str, password: str):
+def _login(client: TestClient, login: str, password: str, actor_type: str = "analyst"):
     target = getattr(client, "auth_client", client)
-    return target.post("/auth/login", json={"login": login, "password": password})
+    return target.post("/auth/login", json={"login": login, "password": password, "actor_type": actor_type})
 
 
 def test_api_refuses_missing_or_example_jwt_secret(monkeypatch, migrated_conn):
@@ -102,8 +102,8 @@ def test_api_refuses_missing_or_example_jwt_secret(monkeypatch, migrated_conn):
 def test_analyst_receives_403_on_all_admin_routes(api_env):
     """Un analyste reçoit 403 sur la liste complète des routes d'administration."""
     client, conn, _ = api_env
-    service.create_user(conn, login="alice", password="AliceStrongPassword!2026", role="analyst")
-    tok = _login(client, "alice", "AliceStrongPassword!2026").json()["access_token"]
+    service.create_user(conn, login="alice", password="StrongPassPhrase!2026#1", role="analyst")
+    tok = _login(client, "alice", "StrongPassPhrase!2026#1", "analyst").json()["access_token"]
     headers = {"Authorization": f"Bearer {tok}"}
 
     admin_calls = [
@@ -157,7 +157,7 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
             for d in getattr(getattr(route, "dependant", None), "dependencies", [])
             if d.call is not None
         ]
-        if "require_admin" in dep_names:
+        if "require_admin" in dep_names or "require_reauth" in dep_names:
             for m in methods:
                 normalized = re.sub(r"\{[^}]+\}", "1", route.path)
                 app_admin_routes.add((m, normalized))
@@ -168,13 +168,13 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
 def test_object_level_isolation_and_no_impersonation(api_env):
     """Un analyste ne lit ni ne modifie l'alerte d'un autre (404) et ne peut pas usurper un autre login."""
     client, conn, _ = api_env
-    service.create_user(conn, login="alice", password="AliceStrongPassword!2026", role="analyst")
-    service.create_user(conn, login="bob", password="BobStrongPassword!2026", role="analyst")
+    service.create_user(conn, login="alice", password="StrongPassPhrase!2026#1", role="analyst")
+    service.create_user(conn, login="bob", password="StrongPassPhrase!2026#2", role="analyst")
     a_ids = _seed_sample_alerts(conn)
     a1 = a_ids[0]
 
-    tok_alice = _login(client, "alice", "AliceStrongPassword!2026").json()["access_token"]
-    tok_bob = _login(client, "bob", "BobStrongPassword!2026").json()["access_token"]
+    tok_alice = _login(client, "alice", "StrongPassPhrase!2026#1", "analyst").json()["access_token"]
+    tok_bob = _login(client, "bob", "StrongPassPhrase!2026#2", "analyst").json()["access_token"]
     h_alice = {"Authorization": f"Bearer {tok_alice}"}
     h_bob = {"Authorization": f"Bearer {tok_bob}"}
 
@@ -200,7 +200,7 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
     u = service.create_user(
         conn,
         login="charlie",
-        password="CharlieInitPass!2026",
+        password="InitStrongPassPhrase!2026",
         role="analyst",
         must_change_password=True,
     )
@@ -208,6 +208,7 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
     # 1. Jeton expiré refusé
     expired_tok = jwt.encode(
         {
+            "jti": "expired-test-jti-1",
             "sub": str(u["analyst_id"]),
             "login": "charlie",
             "role": "analyst",
@@ -219,15 +220,15 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
     assert client.get("/alerts", headers={"Authorization": f"Bearer {expired_tok}"}).status_code == 401
 
     # 2. Message identique pour login inconnu et mot de passe faux
-    r_unknown = _login(client, "unknown_user", "WrongPassword123")
-    r_wrong = _login(client, "charlie", "WrongPassword123")
+    r_unknown = _login(client, "unknown_user", "WrongPassword123", "analyst")
+    r_wrong = _login(client, "charlie", "WrongPassword123", "analyst")
     assert r_unknown.status_code == 401 and r_wrong.status_code == 401
     assert r_unknown.json()["detail"] == r_wrong.json()["detail"]
 
     # 3. Verrouillage après 5 échecs (4 tentatives restantes -> 5e déclenche verrouillage)
     for _ in range(4):
-        _login(client, "charlie", "WrongPassword123")
-    r_locked = _login(client, "charlie", "CharlieInitPass!2026")
+        _login(client, "charlie", "WrongPassword123", "analyst")
+    r_locked = _login(client, "charlie", "InitStrongPassPhrase!2026", "analyst")
     assert r_locked.status_code == 423
 
     # Déverrouillage simulé en DB pour tester must_change_password
@@ -235,7 +236,7 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
         cur.execute("UPDATE analysts SET failed_attempts = 0, locked_until = NULL WHERE analyst_id = %s;", (u["analyst_id"],))
         conn.commit()
 
-    tok_init = _login(client, "charlie", "CharlieInitPass!2026").json()["access_token"]
+    tok_init = _login(client, "charlie", "InitStrongPassPhrase!2026", "analyst").json()["access_token"]
     h_charlie = {"Authorization": f"Bearer {tok_init}"}
     # Tant que must_change_password=True, /alerts est refusé (403)
     assert client.get("/alerts", headers=h_charlie).status_code == 403
@@ -249,31 +250,31 @@ def test_expired_token_lockout_disabled_and_must_change_password(api_env):
     assert client.auth_client.post(
         "/auth/change-password",
         headers=h_charlie,
-        json={"new_password": "CharlieNewStrongPass!2026"},
+        json={"new_password": "UpdatedStrongPassPhrase!2026"},
     ).status_code == 200
     assert client.get("/alerts", headers=h_charlie).status_code == 200
 
-    # 4. Compte désactivé refusé
+    # 4. Compte désactivé refusé immédiatement
     with conn.cursor() as cur:
-        cur.execute("UPDATE analysts SET active = FALSE WHERE analyst_id = %s;", (u["analyst_id"],))
+        cur.execute("UPDATE analysts SET active = FALSE, status = 'disabled' WHERE analyst_id = %s;", (u["analyst_id"],))
         conn.commit()
-    assert _login(client, "charlie", "CharlieNewStrongPass!2026").status_code == 403
+    assert _login(client, "charlie", "UpdatedStrongPassPhrase!2026", "analyst").status_code == 403
     assert client.get("/alerts", headers=h_charlie).status_code == 403
 
 
 def test_confirm_fraud_escalates_and_notifies_admin_and_logs_rgpd(api_env, caplog):
     """Confirmer une fraude notifie l'admin, access_log trace autorisé/refusé, aucun secret en logs."""
     client, conn, _ = api_env
-    admin_pw = "AdminStrongPassword!2026"
-    analyst_pw = "DanaStrongPassword!2026"
+    admin_pw = "RootStrongPassPhrase!2026#1"
+    analyst_pw = "WorkerStrongPassPhrase!2026#2"
     service.create_user(conn, login="admin1", password=admin_pw, role="admin")
     service.create_user(conn, login="dana", password=analyst_pw, role="analyst")
     a_ids = _seed_sample_alerts(conn)
     a1, a2 = a_ids[0], a_ids[1]
 
     with caplog.at_level(logging.DEBUG):
-        tok_dana = _login(client, "dana", analyst_pw).json()["access_token"]
-        tok_admin = _login(client, "admin1", admin_pw).json()["access_token"]
+        tok_dana = _login(client, "dana", analyst_pw, "analyst").json()["access_token"]
+        tok_admin = _login(client, "admin1", admin_pw, "admin").json()["access_token"]
         h_dana = {"Authorization": f"Bearer {tok_dana}"}
         h_admin = {"Authorization": f"Bearer {tok_admin}"}
 
@@ -346,12 +347,12 @@ def test_confirm_fraud_escalates_and_notifies_admin_and_logs_rgpd(api_env, caplo
 def test_confirm_fraud_atomic_rollback_on_notification_failure(api_env):
     """Simule une panne lors de l'insertion notification : rollback complet (alerts, alert_events, escalations, notifications)."""
     client, conn, _ = api_env
-    service.create_user(conn, login="admin_rb", password="AdminStrongPassword!2026", role="admin")
-    service.create_user(conn, login="eve", password="EveStrongPassword!2026", role="analyst")
+    service.create_user(conn, login="admin_rb", password="RootStrongPassPhrase!2026#3", role="admin")
+    service.create_user(conn, login="eve", password="WorkerStrongPassPhrase!2026#4", role="analyst")
     a_ids = _seed_sample_alerts(conn)
     a1 = a_ids[0]
 
-    tok_eve = _login(client, "eve", "EveStrongPassword!2026").json()["access_token"]
+    tok_eve = _login(client, "eve", "WorkerStrongPassPhrase!2026#4", "analyst").json()["access_token"]
     h_eve = {"Authorization": f"Bearer {tok_eve}"}
     assert client.post(f"/alerts/{a1}/take", headers=h_eve).status_code == 200
 
@@ -405,7 +406,7 @@ def test_model_try_writes_nothing_to_alerts_events_or_gold_scores(api_env, tmp_p
     """POST /model/try n'écrit rien dans alerts, alert_events ni gold/scores."""
     import os
     client, conn, _ = api_env
-    service.create_user(conn, login="admin_try", password="AdminStrongPassword!2026", role="admin")
+    service.create_user(conn, login="admin_try", password="RootStrongPassPhrase!2026#5", role="admin")
     _seed_sample_alerts(conn)
 
     scores_dir = tmp_path / "gold_scores_check"
@@ -418,7 +419,7 @@ def test_model_try_writes_nothing_to_alerts_events_or_gold_scores(api_env, tmp_p
     events_before = len(service.list_events(conn))
     files_before = sorted(os.listdir(scores_dir))
 
-    tok = _login(client, "admin_try", "AdminStrongPassword!2026").json()["access_token"]
+    tok = _login(client, "admin_try", "RootStrongPassPhrase!2026#5", "admin").json()["access_token"]
     r_try = client.post(
         "/model/try",
         headers={"Authorization": f"Bearer {tok}"},
@@ -478,8 +479,8 @@ def test_single_best_production_model_locked_no_admin_choice(monkeypatch, migrat
     app = create_app(conn_factory=lambda: migrated_conn)
     client = TestClient(app)
     client.auth_client = TestClient(create_auth_app(conn_factory=lambda: migrated_conn))
-    service.create_user(migrated_conn, login="adm_model_lock", password="AdminModelLock!2026", role="admin")
-    tok = _login(client, "adm_model_lock", "AdminModelLock!2026").json()["access_token"]
+    service.create_user(migrated_conn, login="adm_model_lock", password="RootStrongPassPhrase!2026#6", role="admin")
+    tok = _login(client, "adm_model_lock", "RootStrongPassPhrase!2026#6", "admin").json()["access_token"]
 
     r_get = client.get("/model/info", headers={"Authorization": f"Bearer {tok}"})
     assert r_get.status_code == 200
@@ -522,8 +523,8 @@ def test_health_and_admin_system_status_routes(monkeypatch, migrated_conn):
     assert r_h.status_code == 200
     assert r_h.json()["status"] == "ok"
 
-    service.create_user(migrated_conn, login="adm_sys", password="AdminSysStrongPass!2026", role="admin")
-    tok = _login(client, "adm_sys", "AdminSysStrongPass!2026").json()["access_token"]
+    service.create_user(migrated_conn, login="adm_sys", password="RootStrongPassPhrase!2026#7", role="admin")
+    tok = _login(client, "adm_sys", "RootStrongPassPhrase!2026#7", "admin").json()["access_token"]
     r_sys = client.get("/admin/system-status", headers={"Authorization": f"Bearer {tok}"})
     assert r_sys.status_code == 200
     body = r_sys.json()
@@ -534,4 +535,21 @@ def test_health_and_admin_system_status_routes(monkeypatch, migrated_conn):
     assert body["disk"]["total_gb"] > 0
     assert body["links"]["grafana_url"] == "http://127.0.0.1:3000"
     assert body["links"]["airflow_url"] == "http://127.0.0.1:8080"
+
+
+def test_api_reauth_required_for_sensitive_routes(api_env):
+    """POST /admin/settings, /admin/governance/retention(apply=True) et /admin/governance/erase exigent POST /auth/reauth."""
+    client, conn, _ = api_env
+    pw = "RootStrongPassPhrase!2026#8"
+    service.create_user(conn, login="adm_reauth_api", password=pw, role="admin")
+    tok = _login(client, "adm_reauth_api", pw, "admin").json()["access_token"]
+    h = {"Authorization": f"Bearer {tok}"}
+
+    assert client.post("/admin/settings", headers=h, json={"low_threshold": 0.90, "high_threshold": 0.99, "reason": "test"}).status_code == 403
+    assert client.post("/admin/governance/retention", headers=h, json={"apply": True}).status_code == 403
+    assert client.post("/admin/governance/erase", headers=h, json={"customer_id": "C12345"}).status_code == 403
+
+    assert client.auth_client.post("/auth/reauth", headers=h, json={"password": pw}).status_code == 200
+    r_set = client.post("/admin/settings", headers=h, json={"low_threshold": 0.90, "high_threshold": 0.99, "reason": "avec reauth"})
+    assert r_set.status_code == 200
 

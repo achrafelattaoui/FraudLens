@@ -29,6 +29,9 @@ from src.alerts.explain import compute_xgboost_explanations
 from src.api.security import (
     decode_access_token,
     get_jwt_secret,
+    get_reauth_ttl_minutes,
+    install_security_middleware,
+    is_dev_environment,
 )
 from src.common.db import get_connection
 from src.features.transaction_features import compute_transaction_features
@@ -46,25 +49,25 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 # --- Schémas Pydantic --------------------------------------------------------
 class CommentRequest(BaseModel):
-    comment: Optional[str] = None
+    comment: Optional[str] = Field(default=None, max_length=500)
 
 
 class RejectRequest(BaseModel):
-    comment: str = Field(..., min_length=1)
+    comment: str = Field(..., min_length=1, max_length=500)
 
 
 class EscalateRequest(BaseModel):
-    comment: str = Field(..., min_length=1)
+    comment: str = Field(..., min_length=1, max_length=500)
 
 
 class ReassignRequest(BaseModel):
-    analyst: str = Field(..., min_length=1)
-    comment: Optional[str] = None
+    analyst: str = Field(..., min_length=1, max_length=32)
+    comment: Optional[str] = Field(default=None, max_length=500)
 
 
 class HandleEscalationRequest(BaseModel):
     admin_decision: str = Field(..., pattern="^(blocage_confirmé|classée_sans_suite|à_investiguer)$")
-    admin_comment: str = Field(..., min_length=1)
+    admin_comment: str = Field(..., min_length=1, max_length=500)
 
 
 class SimulateThresholdsRequest(BaseModel):
@@ -77,7 +80,7 @@ class SimulateThresholdsRequest(BaseModel):
 class ApplyThresholdsRequest(BaseModel):
     low_threshold: float = Field(..., gt=0.0, lt=1.0)
     high_threshold: float = Field(..., gt=0.0, lt=1.0)
-    reason: str = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1, max_length=300)
 
 
 class ModelTryRequest(BaseModel):
@@ -95,7 +98,7 @@ class RetentionRunRequest(BaseModel):
 
 
 class ErasureRequest(BaseModel):
-    customer_id: str = Field(..., min_length=1)
+    customer_id: str = Field(..., min_length=1, max_length=64)
 
 
 def _default_model_info(conn) -> Dict[str, Any]:
@@ -199,6 +202,8 @@ def create_app(
 ) -> FastAPI:
     """Construit l'application FastAPI métier FraudLens après validation stricte de JWT_SECRET."""
     jwt_secret = get_jwt_secret()
+    reauth_ttl_minutes = get_reauth_ttl_minutes()
+    max_list_limit = max(1, int(os.getenv("API_LIST_MAX_LIMIT", "200")))
 
     if model_info_fn is None and model_try_fn is None:
         load_registered_model_bundle(
@@ -207,11 +212,20 @@ def create_app(
             "production",
         )
 
-    app = FastAPI(title="FraudLens API", version="1.0.0")
+    is_dev = is_dev_environment()
+    app = FastAPI(
+        title="FraudLens API",
+        version="1.0.0",
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
+    )
+    install_security_middleware(app)
     ui_origin = os.getenv("FRAUDLENS_UI_ORIGIN", "http://127.0.0.1:8501").strip()
+    allowed_origins = [o.strip() for o in ui_origin.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[ui_origin],
+        allow_origins=allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH"],
         allow_headers=["Authorization", "Content-Type"],
@@ -245,12 +259,19 @@ def create_app(
         try:
             payload = decode_access_token(credentials.credentials, secret=jwt_secret)
             analyst_id = int(payload["sub"])
+            jti = str(payload.get("jti") or "").strip()
+            if not jti:
+                raise ValueError("jti manquant")
         except (jwt.PyJWTError, KeyError, ValueError):
             _safe_log(conn, analyst_id=None, action="auth_token", resource="api", result="refusé")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton invalide ou expiré.")
 
+        if service.is_token_revoked(conn, jti):
+            _safe_log(conn, analyst_id=analyst_id, action="auth_revoked_token", resource="api", result="refusé")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Jeton révoqué (session déconnectée).")
+
         user = service.get_user_by_id(conn, analyst_id)
-        if user is None or not user["active"]:
+        if user is None or not user["active"] or user.get("status") != "active":
             _safe_log(
                 conn,
                 analyst_id=user["analyst_id"] if user else None,
@@ -294,12 +315,30 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès réservé à l'administrateur.")
         return user
 
+    def require_reauth(
+        admin: Dict[str, Any] = Depends(require_admin),
+        conn=Depends(get_db),
+    ) -> Dict[str, Any]:
+        try:
+            service.assert_recent_reauth(admin, ttl_minutes=reauth_ttl_minutes)
+        except service.ReauthRequiredError as exc:
+            _safe_log(
+                conn,
+                analyst_id=admin["analyst_id"],
+                action="reauth_required",
+                resource="auth:reauth",
+                result="refusé",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        return admin
+
     # --- Routes Analyste & Partagées ----------------------------------------
     @app.get("/alerts")
     def list_alerts_route(
         status_filter: Optional[str] = Query(default=None, alias="status"),
         decision: Optional[str] = Query(default=None),
-        limit: Optional[int] = Query(default=100, ge=1, le=500),
+        limit: int = Query(default=50, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         user: Dict[str, Any] = Depends(require_ready_user),
         conn=Depends(get_db),
     ):
@@ -311,11 +350,12 @@ def create_app(
                 status=status_filter,
                 decision=decision,
                 limit=limit,
+                offset=offset,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         _safe_log(conn, analyst_id=user["analyst_id"], action="list_alerts", resource="alerts", result="autorisé")
-        return {"alerts": rows, "count": len(rows)}
+        return {"alerts": rows, "count": len(rows), "limit": limit, "offset": offset}
 
     @app.get("/alerts/{alert_id}")
     def get_alert_route(
@@ -448,12 +488,14 @@ def create_app(
 
     @app.get("/escalations/mine")
     def my_escalations_route(
+        limit: int = Query(default=50, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         user: Dict[str, Any] = Depends(require_ready_user),
         conn=Depends(get_db),
     ):
-        rows = service.list_escalations_for_analyst(conn, user["analyst_id"])
+        rows = service.list_escalations_for_analyst(conn, user["analyst_id"], limit=limit, offset=offset)
         _safe_log(conn, analyst_id=user["analyst_id"], action="list_my_escalations", resource="escalations:mine", result="autorisé")
-        return {"escalations": rows}
+        return {"escalations": rows, "count": len(rows), "limit": limit, "offset": offset}
 
     @app.get("/stats/me")
     def my_stats_route(
@@ -466,13 +508,14 @@ def create_app(
 
     @app.get("/history/me")
     def my_history_route(
-        limit: int = Query(default=200, ge=1, le=500),
+        limit: int = Query(default=100, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         user: Dict[str, Any] = Depends(require_ready_user),
         conn=Depends(get_db),
     ):
-        events = service.list_events_for_analyst(conn, user["login"], limit=limit)
+        events = service.list_events_for_analyst(conn, user["login"], limit=limit, offset=offset)
         _safe_log(conn, analyst_id=user["analyst_id"], action="read_my_history", resource="history:me", result="autorisé")
-        return {"events": events}
+        return {"events": events, "count": len(events), "limit": limit, "offset": offset}
 
     # --- Routes Administrateur (403 pour analyst) ----------------------------
     @app.post("/alerts/{alert_id}/reassign")
@@ -501,33 +544,37 @@ def create_app(
 
     @app.get("/audit/alert-events")
     def admin_alert_events_route(
-        limit: int = Query(default=200, ge=1, le=1000),
+        limit: int = Query(default=100, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
-        events = service.list_events(conn, limit=limit)
+        events = service.list_events(conn, limit=limit, offset=offset)
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_audit_events", resource="audit:alert_events", result="autorisé")
-        return {"events": events}
+        return {"events": events, "count": len(events), "limit": limit, "offset": offset}
 
     @app.get("/audit/access-log")
     def admin_access_log_route(
-        limit: int = Query(default=200, ge=1, le=1000),
+        limit: int = Query(default=100, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
-        logs = service.list_access_logs(conn, limit=limit)
+        logs = service.list_access_logs(conn, limit=limit, offset=offset)
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_access_log", resource="audit:access_log", result="autorisé")
-        return {"logs": logs}
+        return {"logs": logs, "count": len(logs), "limit": limit, "offset": offset}
 
     @app.get("/admin/escalations")
     def admin_list_escalations_route(
         status_filter: Optional[str] = Query(default=None, alias="status"),
+        limit: int = Query(default=100, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
-        rows = service.list_escalations_admin(conn, status=status_filter)
+        rows = service.list_escalations_admin(conn, status=status_filter, limit=limit, offset=offset)
         _safe_log(conn, analyst_id=admin["analyst_id"], action="list_escalations", resource="admin:escalations", result="autorisé")
-        return {"escalations": rows}
+        return {"escalations": rows, "count": len(rows), "limit": limit, "offset": offset}
 
     @app.post("/admin/escalations/{escalation_id}/take")
     def admin_take_escalation_route(
@@ -569,13 +616,17 @@ def create_app(
     @app.get("/admin/notifications")
     def admin_notifications_route(
         unread_only: bool = Query(default=False),
+        limit: int = Query(default=100, ge=1, le=max_list_limit),
+        offset: int = Query(default=0, ge=0),
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
-        notifs = service.list_notifications_admin(conn, admin["analyst_id"], unread_only=unread_only)
+        notifs = service.list_notifications_admin(
+            conn, admin["analyst_id"], unread_only=unread_only, limit=limit, offset=offset
+        )
         unread_count = service.count_unread_notifications(conn, admin["analyst_id"])
         _safe_log(conn, analyst_id=admin["analyst_id"], action="list_notifications", resource="admin:notifications", result="autorisé")
-        return {"notifications": notifs, "unread_count": unread_count}
+        return {"notifications": notifs, "unread_count": unread_count, "count": len(notifs), "limit": limit, "offset": offset}
 
     @app.get("/admin/settings")
     def admin_get_settings_route(admin: Dict[str, Any] = Depends(require_admin), conn=Depends(get_db)):
@@ -604,7 +655,7 @@ def create_app(
     @app.post("/admin/settings")
     def admin_apply_settings_route(
         body: ApplyThresholdsRequest,
-        admin: Dict[str, Any] = Depends(require_admin),
+        admin: Dict[str, Any] = Depends(require_reauth),
         conn=Depends(get_db),
     ):
         try:
@@ -730,6 +781,19 @@ def create_app(
     ):
         from src.governance.retention import run_retention
 
+        if body.apply:
+            try:
+                service.assert_recent_reauth(admin, ttl_minutes=reauth_ttl_minutes)
+            except service.ReauthRequiredError as exc:
+                _safe_log(
+                    conn,
+                    analyst_id=admin["analyst_id"],
+                    action="run_retention_reauth",
+                    resource="admin:governance:retention:apply",
+                    result="refusé",
+                )
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
         if retention_fn is not None:
             res = retention_fn(body.apply, admin["login"])
         else:
@@ -747,7 +811,7 @@ def create_app(
     @app.post("/admin/governance/erase")
     def admin_governance_erase_route(
         body: ErasureRequest,
-        admin: Dict[str, Any] = Depends(require_admin),
+        admin: Dict[str, Any] = Depends(require_reauth),
         conn=Depends(get_db),
     ):
         from src.governance.erase import erase_customer
