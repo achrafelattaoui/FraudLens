@@ -212,7 +212,7 @@ Synchronisation incrémentale et idempotente (`MERGE` Delta Lake + filigrane par
 
 ## 9. Gouvernance RGPD & Catalogue léger (`src/governance/`)
 
-> **OpenMetadata non déployé** : dans cet environnement local, le catalogue léger est généré automatiquement en Python (`src/governance/catalog.py`) dans les tables PostgreSQL `catalog_tables` / `catalog_columns` et dans [`docs/catalog.md`](file:///C:/Users/USER/Downloads/RedFlag/docs/catalog.md).
+> **OpenMetadata non déployé** : dans cet environnement local, le catalogue léger est généré automatiquement en Python (`src/governance/catalog.py`) dans les tables PostgreSQL `catalog_tables` / `catalog_columns` et dans [`docs/catalog.md`](catalog.md).
 
 - **Catalogue léger (`src/governance/catalog.py`)** :
   - Inventorie automatiquement toutes les tables Delta Lake (`lakehouse/`) et PostgreSQL (`public` et `mart`), mesure les volumes et dernières mises à jour, documente le lignage (`Bronze -> Silver -> Gold -> Mart -> BI`) et classe chaque colonne en `personnelle`, `pseudonymisée` ou `non personnelle`.

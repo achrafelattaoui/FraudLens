@@ -1,6 +1,6 @@
 # Plan de Soutenance — FraudLens (13 diapositives + Démonstration 5 min)
 
-> Tous les chiffres ci-dessous proviennent de [docs/resultats.md](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md).
+> Tous les chiffres ci-dessous proviennent de [docs/resultats.md](resultats.md).
 
 ---
 
@@ -10,27 +10,27 @@
 | :---: | :--- | :--- | :--- |
 | **1** | **FraudLens — Détection de fraude explicable en architecture Lambda** | Détecter la fraude en flux continu tout en garantissant l'auditabilité, la réconciliation batch et la conformité RGPD. | Titre, trinôme, logos techniques. |
 | **2** | **Contexte & Défis métier** | Une fraude rare (`0,1304 %` sur `318 131` tx) exige un compromis entre réactivité, faible taux de faux positifs et justification métier. | Courbe/tableau de prévalence `Train → Val → Test` (`15,4x`). |
-| **3** | **Architecture Lambda & Micro-services Docker** | `11` conteneurs isolés sur `127.0.0.1` orchestrent Kafka, Delta Lake (Bronze/Silver/Gold), PostgreSQL, Debezium CDC, Airflow, Grafana et l'UI. | Schéma Mermaid ([README.md](file:///C:/Users/USER/Downloads/RedFlag/README.md)). |
+| **3** | **Architecture Lambda & Micro-services Docker** | `11` conteneurs isolés (`restart: unless-stopped`, ports sur `127.0.0.1`) orchestrent Kafka, Delta Lake, PostgreSQL, Debezium CDC, Airflow, Grafana et l'UI. | Figure [01_architecture.png](figures/01_architecture.png) ([README.md](../README.md)). |
 | **4** | **Qualité des données & Pseudonymisation dès Silver** | Great Expectations (échantillon) + contrôles Spark SQL (`100 %`) bloquent les anomalies en quarantaine et pseudonymisent les clients via HMAC-SHA256. | Flux `Bronze → Silver → Quarantine → Gold Features`. |
-| **5** | **Feature engineering partagé & Étude comparative ML** | Le même module produit `13` variables en batch et en streaming ; `8` modèles (`XGBoost`, `Spark MLlib`, `scikit-learn`, `PyTorch`) sont comparés sous MLflow. | Tableau `complet` (`xgboost v3` PR-AUC test `0,9832`, `gbt_mllib` `0,9833`). |
-| **6** | **Honnêteté scientifique : Règle simple & Ablation A1** | Sur PaySim complet, une règle simple atteint `95,73 %` de rappel (`vs 98,29 %`) ; sans les soldes (`A1`), le ML garde `0,8034` de PR-AUC test. | Tableau Règle simple + Ablation `A1`/`A2`. |
+| **5** | **Feature engineering partagé & Étude comparative ML** | Le même module produit `13` variables en batch et en streaming ; `8` modèles (`XGBoost`, `Spark MLlib`, `scikit-learn`, `PyTorch`) sont comparés sous MLflow. | Figures [02_comparaison_modeles.png](figures/02_comparaison_modeles.png) & [05_pca_projection_eboulis.png](figures/05_pca_projection_eboulis.png) (`xgboost v3` PR-AUC test `0,9832` échantillon / `0,9954` complet). |
+| **6** | **Honnêteté scientifique : Règle simple, Ablation A1 & Test complet** | Sur `196 601` tx complètes (`step > 550`), la règle simple manque `56` transferts (`547,72 M` unités monétaires) vs `0,00` pour XGBoost ; en `A1` sans soldes, `PR-AUC = 0,7861` (`CASH_OUT` `0,3845`). | Figures [03_ablation_13_9_8.png](figures/03_ablation_13_9_8.png), [06_prevalence_par_periode.png](figures/06_prevalence_par_periode.png) & [docs/resultats_full_test.md](resultats_full_test.md). |
 | **7** | **MLOps : Sélection automatique `@production` & Retrain** | Un sélectionneur automatique verrouille l'unique champion `@production` (`xgboost v3`, `val_fp=1`, TreeSHAP exact) avec journal immuable `model_decisions`. | Carte modèle lecture seule + règle `retrain` (`garder le champion`). |
 | **8** | **Voie rapide : Performance, latence & explicabilité TreeSHAP** | Les alertes sont écrites dans PostgreSQL avant Delta (médiane `6,17 s` à `20 msg/s` en `base`), avec capacité mesurée de `75,56 tx/s` et explications TreeSHAP sans fuite. | Tableau latences + exemple d'explication (facteurs de risque / rassurants). |
 | **9** | **Couche batch, réconciliation Gold & Cube analytique** | Le batch rescore l'historique par blocs de `200k`, réconcilie la voie rapide (`écart 0,000e+00`) et alimente un schéma en étoile + cube Spark SQL (`68` agrégats). | Schéma étoile + orchestration Airflow `12` tâches (`14m56s`). |
-| **10** | **CDC Debezium, Supervision Grafana & Dérive Evidently** | Debezium capture les actions analystes vers le mart (`p50=69,18 s`), Grafana suit les micro-lots et Evidently détecte la dérive (`1/13` var., prévalence `15,4x`). | Aperçu Grafana (`pipeline_metrics`) + rapport `drift_reports`. |
-| **11** | **Application Métiers, RBAC & Sécurité** | L'API FastAPI (`scrypt`, JWT `30 min`, isolation `404`) et Streamlit séparent strictement analystes et administrateur, avec escalades et banc d'essai. | Workflow `nouvelle → en_cours → confirmée → escalation → notification`. |
-| **12** | **Gouvernance RGPD & Passage à l'échelle `6,36 M`** | Catalogue léger (`56` tables), rétention DRY-RUN/`--apply` et effacement complet via `ERASURE_HMAC_KEY` ; `6,36 M` validés en Kafka/Bronze (`23 729 l/s`). | Audit `erase.py` + tableau `lakehouse_full/` (`timeout 900 s` en Silver). |
-| **13** | **Bilan critique & Perspectives** | Projet vérifié par `116` tests (`fraudlens_test`), transparent sur ses limites (`PaySim`, `Superset`/`OpenMetadata` substitués) et prêt pour l'industrialisation. | Récapitulatif `Fait / Partiel / Limites` ([docs/resultats.md §2](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md)). |
+| **10** | **CDC Debezium, Supervision Grafana & Dérive Evidently** | Debezium capture les actions analystes vers le mart (`p50=69,18 s`), Grafana (`6/6` panneaux `HTTP 200` sous `fraudlens_grafana`) suit les lots et Evidently détecte `1/13` variable. | Aperçu Grafana (`pipeline_metrics`) + figure [07_derive_evidently.png](figures/07_derive_evidently.png). |
+| **11** | **Application Métiers, RBAC & Rôles PostgreSQL minimaux** | L'API (`scrypt`, JWT `30 min`, `25/25` routes admin `403`), Streamlit et `5` rôles PostgreSQL minimaux séparent strictement analystes, admin et services. | Workflow `nouvelle → en_cours → confirmée → escalation → notification`. |
+| **12** | **Gouvernance RGPD & Passage à l'échelle** | Catalogue léger (`56` tables), rétention `--apply` et effacement via `ERASURE_HMAC_KEY` ; `6,36 M` validés en Kafka/Bronze (`23 729 l/s`) et `196 601` tx scorées en test complet. | Figure [08_passage_a_lechelle.png](figures/08_passage_a_lechelle.png) (`lakehouse_full/` + `eval_full_test.py`). |
+| **13** | **Bilan critique & Perspectives** | Projet vérifié par **`121/121` tests `pytest`** (`fraudlens_test`) et `check_repo.ps1` (`9/9`), transparent sur ses limites (`PaySim`, `Superset`/`OpenMetadata` substitués). | Récapitulatif `Fait / Partiel / Limites` ([docs/resultats.md §2](resultats.md)). |
 
 ---
 
 ## 2. Scénario de démonstration en direct (5 minutes)
 
-> **Préparation avant l'oral (`T - 3 min`)** : vérifier `> 8 Go` libres sur `C:`, s'assurer que les images Docker existent, puis exécuter :
+> **Préparation avant l'oral (`T - 5 min`)** : vérifier `>= 8 Go` libres sur `C:` (voir [docs/demo_checklist.md](demo_checklist.md) pour la checklist détaillée et [docs/captures_a_prendre.md](captures_a_prendre.md) pour les captures de secours), puis exécuter :
 > ```powershell
 > .\scripts\demo.ps1 -Rapide
 > ```
-> *(Réinitialise PostgreSQL + mart applicatif + CDC brut, conserve les services sains sans les recréer, lance `cdc_setup`, rejoue `200` transactions de test à `20 msg/s`, attend les alertes en moins de `2 min`).*
+> *(Répétitions chronométrées H5 : `251,6 s` puis `323,7 s` incluant `reset_demo --confirm`, le contrôle Debezium, le rejeu de `200` transactions de test à `20 msg/s` et la création des alertes).*
 > Créer au préalable (hors écran) les comptes `admin` (`python -m src.api.create_admin`) et `analyst1` (via l'interface Admin, puis changement de mot de passe effectué pour `analyst1` si le scénario montre le traitement direct, ou garder `must_change_password=True` pour montrer l'écran obligatoire).
 
 | Minute | Séquence à montrer à l'écran | Actions précises | Points clés à commenter |
@@ -50,4 +50,4 @@
 | **`scoring` ou Kafka lent / bloqué au rejeu** | `docker compose ps` ou `C: < 8 Go` (`demo.ps1` refuse). | Basculer vers les alertes déjà présentes en base ou injecter en local : `python -m src.alerts.backfill --limit 20` puis `python -m src.alerts.explain_backfill` ; poursuivre le parcours API/UI immédiatement. |
 | **`debezium-connect` / `cdc-job` indisponible** | `fact_alerts != alerts` lors de `check_app_mart`. | Exécuter la voie de secours prévue : `python -m src.mart.sync_app_mart` puis `python -m src.mart.check_app_mart`. |
 | **`ui` / `api` Docker inaccessible** | Port `8000` ou `8501` ne répond pas. | Lancer localement depuis `.venv` (`.\scripts\dev.ps1 api` et `.\scripts\dev.ps1 ui`), ou démontrer le flux complet par tests automatisés (`pytest -c pytest.ini --rootdir=. tests/test_ui.py tests/test_api.py -v`) + captures déjà validées. |
-| **Grafana ou Airflow Docker lourd en RAM** | Conteneur arrêté par manque de mémoire. | Utiliser la page **Tableau de bord BI** intégrée à Streamlit et montrer les rapports HTML Evidently (`lakehouse/gold/drift_reports/`) et le code DAG ([dags/fraudlens_batch.py](file:///C:/Users/USER/Downloads/RedFlag/dags/fraudlens_batch.py)). |
+| **Grafana ou Airflow Docker lourd en RAM** | Conteneur arrêté par manque de mémoire. | Utiliser la page **Tableau de bord BI** intégrée à Streamlit et montrer les rapports HTML Evidently (`lakehouse/gold/drift_reports/`) et le code DAG ([dags/fraudlens_batch.py](../dags/fraudlens_batch.py)). |

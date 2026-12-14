@@ -1,7 +1,7 @@
 # Catalogue léger des données — FraudLens
 
 > [!NOTE]
-> **OpenMetadata n'est pas déployé** dans cette infrastructure (contrainte de ressources locales). Ce catalogue est généré automatiquement par [catalog.py](file:///C:/Users/USER/Downloads/RedFlag/src/governance/catalog.py) à partir des schémas réels Delta Lake et PostgreSQL et du dictionnaire [data_dictionary.md](file:///C:/Users/USER/Downloads/RedFlag/docs/data_dictionary.md).
+> **OpenMetadata n'est pas déployé** dans cette infrastructure (contrainte de ressources locales). Ce catalogue est généré automatiquement par [catalog.py](../src/governance/catalog.py) à partir des schémas réels Delta Lake et PostgreSQL et du dictionnaire [data_dictionary.md](data_dictionary.md).
 
 Dernière génération UTC : `2026-12-11 15:21:36` — **56 tables**, **539 colonnes**.
 

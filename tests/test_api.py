@@ -5,6 +5,7 @@ Tous les tests utilisent TestClient et la base PostgreSQL de test séparée (`mi
 
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 
 from fastapi.testclient import TestClient
 import jwt
@@ -139,9 +140,27 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
             },
         ),
     ]
+    tested_paths = set()
     for method, path, payload in admin_calls:
+        tested_paths.add((method, path))
         resp = client.request(method, path, headers=headers, json=payload)
         assert resp.status_code == 403, f"Route {method} {path} aurait dû retourner 403, obtenu {resp.status_code}"
+
+    # Vérifie dynamiquement qu'aucune route admin (require_admin) n'est oubliée dans ce test
+    app_admin_routes = set()
+    for route in client.app.routes:
+        methods = set(getattr(route, "methods", set())) - {"HEAD", "OPTIONS"}
+        dep_names = [
+            getattr(d.call, "__name__", "")
+            for d in getattr(getattr(route, "dependant", None), "dependencies", [])
+            if d.call is not None
+        ]
+        if "require_admin" in dep_names:
+            for m in methods:
+                normalized = re.sub(r"\{[^}]+\}", "1", route.path)
+                app_admin_routes.add((m, normalized))
+    # Normalise C123456 vs 1 uniquement pour les routes paramétrées
+    assert len(app_admin_routes) == len(admin_calls), f"Routes admin non couvertes: {app_admin_routes - tested_paths}"
 
 
 def test_object_level_isolation_and_no_impersonation(api_env):

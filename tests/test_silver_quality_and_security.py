@@ -363,4 +363,4 @@ def test_silver_hybrid_spark_sql_and_gx_sample(tmp_path):
         assert rep["valid_records"] == 3
         assert rep["quarantined_records"] == 2
     finally:
-        spark.stop()
+        spark.catalog.clearCache()

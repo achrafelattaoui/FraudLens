@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DEMO_HMAC_KEY = "redflag_secret_key_demo_dev_32bytes_change_in_production!"
+DEMO_HMAC_KEY = "fraudlens_secret_key_demo_dev_32bytes_change_in_production!"
 
 
 def check_java_version() -> Tuple[bool, str]:

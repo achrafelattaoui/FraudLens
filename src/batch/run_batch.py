@@ -23,7 +23,7 @@ import pandas as pd
 
 from src.alerts.service import get_active_settings
 from src.common.db import get_connection
-from src.features.transaction_features import LABEL_COLUMN
+from src.features.transaction_features import FEATURE_COLUMNS, LABEL_COLUMN
 from src.models.evaluate import (
     bootstrap_ci,
     business_cost,
@@ -682,7 +682,7 @@ def step_retrain(
             existing_chal_ver = mv_any
             break
 
-    with mlflow.start_run(run_name=f"retrain_challenger_{feature_config.lower()}") as run:
+    with mlflow.start_run(run_name=f"retrain_challenger_{feature_config.lower()}"):
         mlflow.log_params({
             "model_name": "xgboost",
             "feature_config": feature_config,

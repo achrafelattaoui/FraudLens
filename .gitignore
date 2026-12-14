@@ -18,4 +18,5 @@ backup/
 mlflow.db
 mlruns/
 models/
+dist/
 desktop.ini

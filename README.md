@@ -6,7 +6,7 @@ FraudLens est une plateforme Big Data de bout en bout conçue pour ingérer, con
 
 ## 🏗️ Architecture Réelle du Projet
 
-> **État réel** : architecture implémentée (`@production` unique `xgboost v3` sélectionné automatiquement, profils Docker `base`, `airflow`, `cdc`, `bi`, `app`, `streaming`, `5` rôles PostgreSQL à privilèges minimaux `fraudlens_scoring`, `fraudlens_api`, `fraudlens_batch`, `fraudlens_grafana`, `fraudlens_cdc`, Grafana `6/6` panneaux vérifiés, gouvernance RGPD), avec **points partiels assumés** ([docs/conformite_cahier.md](file:///C:/Users/USER/Downloads/RedFlag/docs/conformite_cahier.md)) : Apache Superset et OpenMetadata non déployés (page BI intégrée + Grafana, catalogue léger) et exécution `6,36 M` arrêtée en Silver.
+> **État réel** : architecture implémentée (`@production` unique `xgboost v3` sélectionné automatiquement, profils Docker `base`, `airflow`, `cdc`, `bi`, `app`, `streaming` avec `restart: unless-stopped`, `5` rôles PostgreSQL à privilèges minimaux `fraudlens_scoring`, `fraudlens_api`, `fraudlens_batch`, `fraudlens_grafana`, `fraudlens_cdc`, Grafana `6/6` panneaux vérifiés, gouvernance RGPD, `121/121` tests `pytest`), avec **points partiels assumés** ([docs/conformite_cahier.md](docs/conformite_cahier.md)) : Apache Superset et OpenMetadata non déployés (page BI intégrée + Grafana, catalogue léger) et exécution complète `6,36 M` arrêtée en Silver (test hors-échantillon `step > 550` évalué sur `196 601` tx sans réentraînement).
 
 ```mermaid
 flowchart LR
@@ -70,33 +70,50 @@ flowchart LR
 
 ## 🚀 Installation & Prérequis
 
-### 1. Installation des dépendances
+### 1. Installation depuis zéro (Windows / Python 3.11 + Java 17 + Docker)
 ```bash
-pip install -r requirements.txt
-```
+# 1. Environnement virtuel et dépendances épinglées
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip check
 
-### 2. Configuration de l'environnement
-Copier le fichier d'exemple et configurer la clé secrète HMAC (conservée hors du lakehouse) et l'URI MLflow :
-```bash
+# 2. Copier .env.example -> .env et renseigner des secrets forts (jamais commité)
 cp .env.example .env
-```
-Assurez-vous que la variable `HMAC_SECRET_KEY` est renseignée dans `.env`.
 
-### 3. Démarrage des micro-services Docker (`scripts/dev.ps1` et `scripts/demo.ps1`)
-Chaque composant tourne dans un conteneur isolé lié à `127.0.0.1` :
+# 3. Démarrer l'infrastructure de base et appliquer migrations + rôles minimaux
+.\scripts\dev.ps1 up base
+python -m scripts.migrate_db
+python -m src.governance.db_roles --init-env
+python -m scripts.preflight
+```
+Assurez-vous que `HMAC_SECRET_KEY`, `JWT_SECRET`, `ERASURE_HMAC_KEY` et les mots de passe des services dans `.env` sont distincts des valeurs d'exemple (`CHANGE_ME_*`).
+
+### 2. Démarrage des micro-services Docker (`scripts/dev.ps1` et `scripts/demo.ps1`)
+Chaque composant persistant tourne dans un conteneur isolé lié à `127.0.0.1` avec **`restart: unless-stopped`** (redémarrage automatique après redémarrage de l'hôte dès l'ouverture de Docker Desktop) :
 - `base` (`kafka`, `postgres`), `cdc` (`debezium-connect`), `bi` (`grafana`), `airflow` (`airflow-postgres`, `airflow-webserver`, `airflow-scheduler`), `app` (`api`, `ui`), `streaming` (`scoring`, `cdc-job`), ou `all` :
 ```powershell
 .\scripts\dev.ps1 up base
 .\scripts\dev.ps1 up cdc
 .\scripts\dev.ps1 up bi
+.\scripts\dev.ps1 up airflow    # orchestrateur Airflow (127.0.0.1:8080)
 .\scripts\dev.ps1 up app        # micro-services api (8000) + ui (8501)
 .\scripts\dev.ps1 up streaming  # micro-services scoring + cdc-job
-.\scripts\demo.ps1              # reset_demo + démarrage services + rejeu Kafka
+.\scripts\demo.ps1 -Rapide      # reset_demo + services + rejeu 200 tx (chrono H5 : 251,6 s et 323,7 s)
 ```
 
-### 4. Exécution des tests unitaires
-```bash
-python -m pytest -c pytest.ini --rootdir=. tests/
+### 3. Tests, qualité et évaluation hors-échantillon complète
+```powershell
+# Audit complet du dépôt (fichiers, .env.example, liens, secrets git/docker, ruff, compileall)
+powershell -ExecutionPolicy Bypass -File .\scripts\check_repo.ps1
+
+# Suite rapide (111 tests) ou complète (121 tests incluant Spark/Delta)
+python -m pytest -c pytest.ini --rootdir=. -m "not slow"
+python -m pytest -c pytest.ini --rootdir=. --durations=10
+
+# Évaluation hors-échantillon sur PaySim COMPLET (step > 550 : 196 601 tx, 2 148 fraudes) et figures
+python -m src.models.eval_full_test
+python -m src.models.select_production --dry-run
+python -m scripts.generate_figures
 ```
 
 ---
@@ -253,7 +270,7 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
   4. Enregistre le connecteur Debezium (`src.streaming.cdc_setup`) et rejoue `500` transactions de test à `20 msg/s` (`200` en `-Rapide`, `step >= 551`).
   5. Attend l'apparition des alertes dans PostgreSQL, affiche la durée totale mesurée, les adresses (`127.0.0.1:8501`, `127.0.0.1:8000/docs`, Grafana, Airflow) et la liste des comptes à créer en saisie masquée (`python -m src.api.create_admin` puis analystes via l'interface Admin).
 
-> **Gestion des fichiers temporaires Spark** : [spark_session.py](file:///C:/Users/USER/Downloads/RedFlag/src/streaming/spark_session.py) dirige `spark.local.dir` vers `.spark_tmp/` (ignoré par Git), supprime le répertoire de session à l'arrêt normal (`atexit`) et purge au démarrage les dossiers plus vieux d'un jour après un arrêt brutal.
+> **Gestion des fichiers temporaires Spark** : [spark_session.py](src/streaming/spark_session.py) dirige `spark.local.dir` vers `.spark_tmp/` (ignoré par Git), supprime le répertoire de session à l'arrêt normal (`atexit`) et purge au démarrage les dossiers plus vieux d'un jour après un arrêt brutal.
 
 ---
 
@@ -265,6 +282,6 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
 3. **Model Registry** : La sélection automatique (`python -m src.models.select_production`) promeut l'unique meilleur modèle supervisé (`13` variables, `xgboost v3`) sous l'alias **`production`** de `fraudlens-detector` avec journal immuable `model_decisions` (aucun choix manuel dans l'API ni l'interface).
 4. **Immuabilité & RGPD (`alert_events`, `ERASURE_HMAC_KEY`)** : Un déclencheur PostgreSQL interdit `UPDATE` et `DELETE` sur `alert_events` (qui ne stocke aucun commentaire libre : ceux-ci restent dans `alerts` / `escalations`, effaçables via `src/governance/erase.py` avec empreinte HMAC-SHA256 dédiée `ERASURE_HMAC_KEY`). Cette protection empêche les altérations applicatives, **mais ne protège pas contre le propriétaire de la base** (qui dispose des droits DDL/TRUNCATE, comme pour `scripts/reset_demo.py` en environnement `dev`).
 5. **Résultats et limites assumées** :
-   - **Synthèse chiffrée complète & liste « À NE PAS affirmer »** : voir [docs/resultats.md](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md).
-   - **Limites principales** : PaySim est un simulateur (`8 213` fraudes au total dont `117` en test sur l'échantillon `318 131` lignes, d'où des intervalles de confiance larges en ablation `A1`) ; les étiquettes tardives en batch sont simulées ; sur le jeu complet `13` variables, la signature des soldes rend une règle métier simple (`TRANSFER`/`CASH_OUT`, `amount == oldbalanceOrg` ET `amount > 0`) déjà proche des modèles complexes (**`94,0 %`** de rappel et `100 %` de précision, ou `95,7 %` sans la contrainte `> 0` biaisée par deux fraudes de montant nul, contre `98,29 %` pour XGBoost) ; Apache Superset et OpenMetadata ne sont pas déployés en conteneur sur cette machine (remplacés par la page BI intégrée + Grafana et le catalogue léger) ; l'exécution complète `6 362 620` lignes s'est arrêtée en Silver hybride au timeout de `900,0 s` (`lakehouse_full/`) sans évaluation ML à `6,36 M`.
-   - **Documents de clôture** : [docs/resultats.md](file:///C:/Users/USER/Downloads/RedFlag/docs/resultats.md), [docs/rapport_plan.md](file:///C:/Users/USER/Downloads/RedFlag/docs/rapport_plan.md), [docs/soutenance_plan.md](file:///C:/Users/USER/Downloads/RedFlag/docs/soutenance_plan.md), [docs/contribution.md](file:///C:/Users/USER/Downloads/RedFlag/docs/contribution.md), [docs/questions_jury.md](file:///C:/Users/USER/Downloads/RedFlag/docs/questions_jury.md), [docs/conformite_cahier.md](file:///C:/Users/USER/Downloads/RedFlag/docs/conformite_cahier.md).
+   - **Synthèse chiffrée complète & liste « À NE PAS affirmer »** : voir [docs/resultats.md](docs/resultats.md), [docs/resultats_full_test.md](docs/resultats_full_test.md) et les figures générées ([docs/figures/SOURCES.md](docs/figures/SOURCES.md)).
+   - **Limites principales** : PaySim est un simulateur (`8 213` fraudes au total ; `117` en test sur l'échantillon `318 131` lignes, `2 148` en test complet `196 601` lignes où `XGBoost @production` obtient `PR-AUC = 0,9954` et `0,00` unité monétaire manquée vs `547,72 M` pour la règle simple exacte, mais `XGBoost A1` sans soldes chute à `0,3845` de rappel sur `CASH_OUT`) ; les étiquettes tardives en batch sont simulées ; Apache Superset et OpenMetadata ne sont pas déployés en conteneur sur cette machine (remplacés par la page BI intégrée + Grafana `6/6` panneaux et le catalogue léger) ; l'exécution complète `6 362 620` lignes s'est arrêtée en Silver hybride au timeout de `900,0 s` (`lakehouse_full/`).
+   - **Documents de clôture** : [docs/resultats.md](docs/resultats.md), [docs/resultats_full_test.md](docs/resultats_full_test.md), [docs/rapport_plan.md](docs/rapport_plan.md), [docs/soutenance_plan.md](docs/soutenance_plan.md), [docs/demo_checklist.md](docs/demo_checklist.md), [docs/captures_a_prendre.md](docs/captures_a_prendre.md), [docs/contribution.md](docs/contribution.md), [docs/questions_jury.md](docs/questions_jury.md), [docs/conformite_cahier.md](docs/conformite_cahier.md).

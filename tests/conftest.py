@@ -97,3 +97,17 @@ def cleanup_slow_test_tmp(request):
                     child.unlink(missing_ok=True)
                 except OSError:
                     pass
+
+
+@pytest.fixture(scope="session", autouse=True)
+def stop_spark_at_session_end():
+    """Arrête proprement l'éventuelle SparkSession partagée en fin de session pytest."""
+    yield
+    try:
+        from pyspark.sql import SparkSession
+
+        active = SparkSession.getActiveSession()
+        if active is not None:
+            active.stop()
+    except Exception:
+        pass

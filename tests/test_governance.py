@@ -284,7 +284,7 @@ def test_retention_dry_run_and_apply_with_delta(pg_schema_conn, tmp_path):
         remaining_q = [r["transaction_id"] for r in spark.read.format("delta").load(q_path).collect()]
         assert remaining_q == [102]
     finally:
-        spark.stop()
+        spark.catalog.clearCache()
 
     evs = service.list_governance_events(conn, limit=10)
     assert [e["event_type"] for e in evs[:2]] == ["retention_apply", "retention_dry_run"]
@@ -460,7 +460,7 @@ def test_end_to_end_erasure_removes_bronze_cdc_silver_gold_and_anonymizes_pg(pg_
         assert [r["transaction_id"] for r in spark.read.format("delta").load(str(lk / "gold" / "mart" / "fact_transactions")).collect()] == [990002]
         assert [r["alert_id"] for r in spark.read.format("delta").load(str(lk / "gold" / "mart" / "fact_alerts")).collect()] == [keep_alert_id]
     finally:
-        spark.stop()
+        spark.catalog.clearCache()
 
     with conn.cursor() as cur:
         cur.execute("SELECT customer_pseudo_id, comment FROM alerts WHERE alert_id = %s;", (target_alert_id,))

@@ -101,6 +101,7 @@ services:
     image: apache/kafka:3.8.0
     container_name: fraudlens-kafka
     hostname: kafka
+    restart: unless-stopped
     profiles: [ "base", "airflow", "cdc", "bi", "app", "streaming", "all" ]
     ports:
       - "127.0.0.1:9092:9092"
@@ -135,6 +136,7 @@ services:
     image: postgres:16-alpine
     container_name: fraudlens-postgres
     hostname: postgres
+    restart: unless-stopped
     profiles: [ "base", "airflow", "cdc", "bi", "app", "streaming", "all" ]
     ports:
       - "127.0.0.1:5432:5432"
@@ -164,6 +166,7 @@ services:
     image: postgres:16-alpine
     container_name: fraudlens-airflow-postgres
     hostname: airflow-postgres
+    restart: unless-stopped
     profiles: [ "airflow", "all" ]
     environment:
       POSTGRES_USER: ${AIRFLOW_DB_USER}
