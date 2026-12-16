@@ -5,6 +5,7 @@ Aucune logique métier ni accès direct à la base : l'authentification passe pa
 Le jeton JWT est conservé uniquement en session (`st.session_state`), jamais dans l'URL.
 """
 
+import os
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -17,6 +18,7 @@ from src.ui.client import (
     ApiRequestError,
     ApiSessionExpiredError,
     ensure_admin_role,
+    ensure_analyst_role,
 )
 from src.ui.theme import (
     LOGO_PATH,
@@ -300,9 +302,19 @@ def _render_auth_gate() -> None:
 
 
 # --- Pages Analyste ----------------------------------------------------------
+def _guard_analyst() -> bool:
+    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return False
+    return True
+
+
 def page_analyst_alerts() -> None:
+    if not _guard_analyst():
+        return
     st.header("Mes alertes")
-    st.caption("File priorisée des transactions à vérifier ou bloquer. Aucun identifiant client en clair n'est exposé.")
+    st.caption("Analyse des transactions suspectes, scores de risque, explications SHAP et traitement des alertes.")
     user = st.session_state["auth_user"]
 
     f_col1, f_col2 = st.columns([1, 2])
@@ -431,6 +443,8 @@ def page_analyst_alerts() -> None:
 
 
 def page_analyst_escalations() -> None:
+    if not _guard_analyst():
+        return
     st.header("Mes signalements")
     st.caption("Suivi des alertes confirmées ou escaladées vers l'équipe d'administration.")
     data = _call_api("GET", "/escalations/mine")
@@ -444,6 +458,8 @@ def page_analyst_escalations() -> None:
 
 
 def page_analyst_stats() -> None:
+    if not _guard_analyst():
+        return
     st.header("Mes statistiques")
     st.caption("Synthèse de votre activité personnelle de traitement des alertes.")
     stats = _call_api("GET", "/stats/me")
@@ -457,6 +473,8 @@ def page_analyst_stats() -> None:
 
 
 def page_analyst_history() -> None:
+    if not _guard_analyst():
+        return
     st.header("Mon historique")
     st.caption("Journal chronologique de vos actions sur les alertes.")
     data = _call_api("GET", "/history/me")
@@ -467,6 +485,205 @@ def page_analyst_history() -> None:
         st.info("Aucun événement enregistré.")
         return
     st.dataframe(pd.DataFrame(events), use_container_width=True, hide_index=True)
+
+
+def page_analyst_dashboard() -> None:
+    if not _guard_analyst():
+        return
+    st.header("Dashboard analytique")
+    st.caption("Vue globale des transactions, du taux de fraude et des performances du modèle XGBoost.")
+    payload = _call_api("GET", "/analyst/analytics")
+    if not payload:
+        return
+    bi = payload.get("bi") or {}
+    gt = bi.get("global_totals") or {}
+    nb_tx = int(gt.get("nb_transactions", 0))
+    nb_frauds = int(gt.get("nb_frauds", 0))
+    nb_legit = max(0, nb_tx - nb_frauds)
+    fraud_rate = (nb_frauds / nb_tx) if nb_tx > 0 else 0.0
+    total_amount = float(gt.get("total_amount", 0.0))
+
+    al_sum = bi.get("alerts_summary") or []
+    nb_suspects = sum(int(r.get("nb_alertes", r.get("count", 0))) for r in al_sum)
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Total transactions", f"{nb_tx:,}")
+    k2.metric("Transactions frauduleuses", f"{nb_frauds:,}", delta=f"Légitimes : {nb_legit:,}", delta_color="off")
+    k3.metric("Taux de fraude", f"{fraud_rate:.3%}")
+    k4.metric("Montant total", f"{total_amount:,.0f} unités monétaires")
+    k5.metric("Transactions suspectes", f"{nb_suspects:,}")
+
+    mod = payload.get("model") or {}
+    metrics = mod.get("metrics") or {}
+    st.subheader("Performances du modèle actif (XGBoost)")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Modèle actif", f"{mod.get('algo', 'xgboost')} ({mod.get('model_alias', 'production')} v{mod.get('model_version', '—')})")
+    m2.metric("PR-AUC Test", f"{float(metrics.get('test_pr_auc') or 0.0):.4f}")
+    m3.metric("Rappel Test", f"{float(metrics.get('test_recall') or 0.0):.4f}")
+    m4.metric("Précision Test", f"{float(metrics.get('test_precision') or 0.0):.4f}")
+
+    f_type = pd.DataFrame(bi.get("fraud_by_type") or [])
+    if not f_type.empty:
+        with st.container(border=True):
+            st.subheader("Taux de fraude par type d'opération")
+            st.bar_chart(f_type.set_index("type")["fraud_rate"], color="#2563EB")
+
+
+def page_analyst_models() -> None:
+    if not _guard_analyst():
+        return
+    st.header("Analyse des modèles ML & SHAP")
+    st.caption("Comparaison de GBTClassifier, XGBoost, Isolation Forest, ANN et PCA, courbes et explications SHAP.")
+    info = _call_api("GET", "/analyst/models/info")
+    bench = _call_api("GET", "/analyst/models/benchmark")
+
+    if info:
+        m = info.get("metrics") or {}
+        st.subheader("Modèle retenu en production : XGBoost")
+        render_key_value_cards([
+            ("Algorithme", f"{info.get('algo', 'xgboost')} ({info.get('model_alias', 'production')} v{info.get('model_version', '—')})", f"{info.get('features_count', 13)} variables"),
+            ("PR-AUC Validation / Test", f"{float(m.get('val_pr_auc') or 0.0):.4f} / {float(m.get('test_pr_auc') or 0.0):.4f}", "Meilleur compromis streaming + SHAP"),
+            ("Seuils actifs", f"{float(info.get('low_threshold') or 0.0):.6f} / {float(info.get('high_threshold') or 0.0):.6f}", f"v{info.get('settings_version', '—')}"),
+        ])
+
+    if not bench or not bench.get("available"):
+        st.info("Exécutez `python -m src.models.benchmark_study` pour générer la comparaison complète.")
+        return
+
+    df_all = pd.DataFrame(bench.get("models") or [])
+    if df_all.empty:
+        return
+
+    f1, f2 = st.columns([2, 1])
+    selected = f1.multiselect("Filtrer les modèles", options=df_all["model"].tolist(), default=df_all["model"].tolist(), key="an_bench_models")
+    metric_choice = f2.selectbox(
+        "Métrique à visualiser",
+        ["pr_auc", "roc_auc", "f1_score", "precision", "recall", "accuracy", "fpr", "fnr", "train_time_s", "inference_time_ms"],
+        key="an_bench_metric",
+    )
+    df_view = df_all[df_all["model"].isin(selected)] if selected else df_all
+    cols_show = ["rank", "model", "family", "precision", "recall", "f1_score", "roc_auc", "pr_auc", "fpr", "fnr", "train_time_s", "inference_time_ms"]
+    st.dataframe(df_view[[c for c in cols_show if c in df_view.columns]], use_container_width=True, hide_index=True)
+
+    with st.container(border=True):
+        st.subheader(f"Comparaison : {metric_choice}")
+        if not df_view.empty and metric_choice in df_view.columns:
+            st.bar_chart(df_view.set_index("model")[metric_choice], color="#2563EB")
+
+    shap_rows = bench.get("shap_importance_xgb") or []
+    if shap_rows:
+        st.subheader("Visualisation SHAP globale (XGBoost)")
+        shap_df = pd.DataFrame(shap_rows)
+        st.bar_chart(shap_df.set_index("feature")["mean_abs_shap"], color="#2563EB")
+
+    fig_files = [p for p in (bench.get("figures") or []) if os.path.exists(p)]
+    if fig_files:
+        with st.expander("Courbes ROC, Precision-Recall, Matrices de confusion et SHAP Summary"):
+            for fp in fig_files:
+                st.image(fp, use_container_width=True)
+
+
+def page_analyst_transactions() -> None:
+    if not _guard_analyst():
+        return
+    st.header("Analyse des transactions")
+    st.caption("Recherche, filtrage des transactions suspectes, scores de risque et simulation XGBoost.")
+    payload = _call_api("GET", "/analyst/analytics")
+    bi = (payload or {}).get("bi") or {}
+    tx_rows = bi.get("fact_sample_preview") or []
+    df_tx = pd.DataFrame(tx_rows)
+
+    if not df_tx.empty:
+        c1, c2, c3 = st.columns(3)
+        types = sorted(df_tx["type"].dropna().unique().tolist()) if "type" in df_tx.columns else []
+        sel_types = c1.multiselect("Type d'opération", options=types, default=types, key="an_tx_types")
+        min_amt = c2.number_input("Montant minimum (unités monétaires)", min_value=0.0, value=0.0, key="an_tx_min_amt")
+        only_fraud = c3.checkbox("Fraudes / suspectes uniquement", value=False, key="an_tx_fraud_only")
+
+        df_f = df_tx.copy()
+        if sel_types and "type" in df_f.columns:
+            df_f = df_f[df_f["type"].isin(sel_types)]
+        if "amount" in df_f.columns:
+            df_f = df_f[df_f["amount"].astype(float) >= float(min_amt)]
+        if only_fraud and "isFraud" in df_f.columns:
+            df_f = df_f[df_f["isFraud"].astype(int) == 1]
+        st.dataframe(df_f, use_container_width=True, hide_index=True)
+    else:
+        st.info("Aucun échantillon de transactions disponible.")
+
+    st.subheader("Prédiction et explication SHAP sur une transaction")
+    scenario_name = st.selectbox("Scénario prédéfini", list(BANC_ESSAI_SCENARIOS.keys()), key="an_try_scenario")
+    sc = BANC_ESSAI_SCENARIOS[scenario_name]
+    with st.form("analyst_model_try_form"):
+        f1, f2, f3 = st.columns(3)
+        step = f1.number_input("Step (heure simulée)", min_value=0, value=int(sc["step"]))
+        tx_type = f2.selectbox("Type d'opération", ["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"], index=["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"].index(sc["type"]))
+        amount = f3.number_input("Montant (unités monétaires)", min_value=0.0, value=float(sc["amount"]))
+        b1, b2, b3, b4 = st.columns(4)
+        old_org = b1.number_input("Ancien solde émetteur", min_value=0.0, value=float(sc["oldbalanceOrg"]))
+        new_org = b2.number_input("Nouveau solde émetteur", min_value=0.0, value=float(sc["newbalanceOrig"]))
+        old_dest = b3.number_input("Ancien solde destinataire", min_value=0.0, value=float(sc["oldbalanceDest"]))
+        new_dest = b4.number_input("Nouveau solde destinataire", min_value=0.0, value=float(sc["newbalanceDest"]))
+        run_try = st.form_submit_button("Analyser le risque", type="primary")
+    if run_try:
+        res = _call_api(
+            "POST",
+            "/analyst/models/try",
+            json_body={"step": int(step), "type": tx_type, "amount": float(amount), "oldbalanceOrg": float(old_org), "newbalanceOrig": float(new_org), "oldbalanceDest": float(old_dest), "newbalanceDest": float(new_dest)},
+        )
+        if res:
+            r1, r2, r3 = st.columns(3)
+            r1.metric("Score fraude", f"{float(res['score']):.6f}")
+            r2.metric("Décision", res["decision"])
+            r3.metric("Modèle", f"{res['model_alias']} v{res['model_version']}")
+            if res.get("explanation_text"):
+                st.info(res["explanation_text"])
+            top_feats = (res.get("explanation") or {}).get("top_features") or []
+            if top_feats:
+                factor_bars(top_feats)
+
+
+def page_analyst_bi() -> None:
+    if not _guard_analyst():
+        return
+    st.header("Visualisations & Power BI")
+    st.caption("Tendances de la fraude, filtres dynamiques, export Power BI et graphiques interactifs (en unités monétaires).")
+    payload = _call_api("GET", "/analyst/analytics")
+    if not payload:
+        return
+    data = payload.get("bi") or {}
+
+    pbi_url = os.getenv("POWERBI_EMBED_URL", "").strip()
+    if pbi_url:
+        st.link_button("Ouvrir le rapport Power BI", pbi_url, type="primary")
+
+    f_type = pd.DataFrame(data.get("fraud_by_type") or [])
+    if not f_type.empty:
+        types = sorted(f_type["type"].unique().tolist())
+        sel = st.multiselect("Filtrer par type d'opération", options=types, default=types, key="an_bi_types")
+        f_view = f_type[f_type["type"].isin(sel)] if sel else f_type
+        c1, c2 = st.columns(2)
+        with c1:
+            with st.container(border=True):
+                st.subheader("Taux de fraude par type")
+                st.bar_chart(f_view.set_index("type")["fraud_rate"], color="#2563EB")
+        with c2:
+            with st.container(border=True):
+                st.subheader("Agrégats complets & export Power BI")
+                st.dataframe(f_view, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Exporter CSV pour Power BI",
+                    data=f_view.to_csv(index=False).encode("utf-8"),
+                    file_name="fraudlens_powerbi_export.csv",
+                    mime="text/csv",
+                )
+
+    perf = pd.DataFrame(data.get("model_performance") or [])
+    if not perf.empty:
+        with st.container(border=True):
+            st.subheader("Évolution de la précision et du rappel (étiquettes simulées)")
+            st.line_chart(perf.set_index("day_index")[["precision", "recall"]])
+            st.dataframe(perf, use_container_width=True, hide_index=True)
 
 
 # --- Pages Administrateur ----------------------------------------------------
@@ -482,22 +699,31 @@ def page_admin_dashboard() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord administrateur")
-    st.caption("Vue synthétique de la file d'alertes, des notifications et de la charge par analyste.")
-    stats = _call_cached_admin_api("/stats")
+    st.caption("Supervision administrative : comptes utilisateurs, sécurité et état de la plateforme.")
+    sec = _call_api("GET", "/admin/security/overview")
+    sys_st = _call_api("GET", "/admin/system-status")
     notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
-    if stats:
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Total alertes", stats["total"])
-        c2.metric("Nouvelles", stats["by_status"].get("nouvelle", 0))
-        c3.metric("En cours", stats["by_status"].get("en_cours", 0))
-        c4.metric("Notifications non lues", notifs.get("unread_count", 0) if notifs else 0)
-        if stats.get("workload"):
-            with st.container(border=True):
-                st.subheader("Charge par analyste")
-                wl_df = pd.DataFrame(stats["workload"])
-                if "analyst" in wl_df.columns and "count" in wl_df.columns:
-                    st.bar_chart(wl_df.set_index("analyst")["count"], color="#2563eb")
-                st.dataframe(wl_df, use_container_width=True, hide_index=True)
+    regs = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
+
+    accounts = (sec or {}).get("accounts") or []
+    locked = (sec or {}).get("locked_accounts") or []
+    svcs = (sys_st or {}).get("services") or []
+    ok_svcs = sum(1 for s in svcs if s.get("status") == "ok")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Comptes actifs", sum(1 for u in accounts if u.get("active")))
+    c2.metric("Inscriptions en attente", int((regs or {}).get("count", 0)))
+    c3.metric("Comptes verrouillés", len(locked))
+    c4.metric("Services opérationnels", f"{ok_svcs}/{len(svcs)}" if svcs else "—", delta=f"{(notifs or {}).get('unread_count', 0)} notif(s) non lue(s)", delta_color="off")
+
+    if svcs:
+        st.subheader("État des microservices")
+        render_service_cards(svcs)
+
+    logs = ((sec or {}).get("access_logs") or [])[:15]
+    if logs:
+        st.subheader("Derniers événements d'accès et de sécurité")
+        st.dataframe(pd.DataFrame(logs), use_container_width=True, hide_index=True)
 
 
 def page_admin_escalations() -> None:
@@ -711,6 +937,59 @@ def page_admin_users() -> None:
                     if res:
                         st.success("Compte mis à jour.")
                         st.rerun()
+
+        st.subheader("Supprimer un compte (réauthentification requise)")
+        with st.form("delete_user_form"):
+            del_id = st.selectbox("Compte à supprimer", [u["analyst_id"] for u in data["users"]], key="del_user_id")
+            confirm_del = st.checkbox("Je confirme la suppression définitive de ce compte (impossible sur le dernier admin).")
+            if st.form_submit_button("Supprimer le compte"):
+                if not confirm_del:
+                    st.warning("Cochez la confirmation avant de supprimer.")
+                else:
+                    res = _call_auth("DELETE", f"/admin/users/{del_id}")
+                    if res:
+                        st.success("Compte supprimé.")
+                        st.rerun()
+
+
+def page_admin_security() -> None:
+    if not _guard_admin():
+        return
+    st.header("Gestion de la sécurité")
+    st.caption("Supervision des connexions, tentatives échouées, comptes verrouillés, sessions révoquées et journaux d'activité.")
+    sec = _call_api("GET", "/admin/security/overview")
+    if not sec:
+        return
+    accounts = sec.get("accounts") or []
+    locked = sec.get("locked_accounts") or []
+    failed = sec.get("failed_attempts_accounts") or []
+
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric("Comptes enregistrés", len(accounts))
+    s2.metric("Comptes verrouillés", len(locked))
+    s3.metric("Comptes avec échecs", len(failed))
+    s4.metric("Jetons révoqués actifs", int(sec.get("active_revocations", 0)))
+
+    t1, t2, t3 = st.tabs(["Journal d'accès & sécurité (access_log)", "Comptes verrouillés & échecs", "Journal d'audit alertes (alert_events)"])
+    with t1:
+        logs = sec.get("access_logs") or []
+        if logs:
+            st.dataframe(pd.DataFrame(logs), use_container_width=True, hide_index=True)
+        else:
+            st.info("Aucune entrée dans access_log.")
+    with t2:
+        if locked:
+            st.subheader("Comptes actuellement verrouillés")
+            st.dataframe(pd.DataFrame(locked), use_container_width=True, hide_index=True)
+        if failed:
+            st.subheader("Comptes avec tentatives échouées")
+            st.dataframe(pd.DataFrame(failed), use_container_width=True, hide_index=True)
+        if not locked and not failed:
+            st.info("Aucun compte verrouillé ni tentative échouée en cours.")
+    with t3:
+        ev = _call_api("GET", "/audit/alert-events")
+        if ev:
+            st.dataframe(pd.DataFrame(ev.get("events", [])), use_container_width=True, hide_index=True)
 
 
 def page_admin_audit() -> None:
@@ -1363,38 +1642,34 @@ def main() -> None:
 
     if user["role"] == "admin":
         pages = {
-            "Pilotage": [
+            "Administration": [
                 st.Page(page_admin_dashboard, title="Tableau de bord", url_path="admin-dashboard", icon=":material/dashboard:"),
-                st.Page(page_admin_bi, title="Tableau de bord métier (BI)", url_path="admin-bi", icon=":material/analytics:"),
-                st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations", icon=":material/notification_important:"),
-                st.Page(page_admin_alerts, title="Toutes les alertes", url_path="admin-alerts", icon=":material/list_alt:"),
-            ],
-            "Modèle & ML": [
-                st.Page(page_admin_model, title="Modèle", url_path="admin-model", icon=":material/model_training:"),
-                st.Page(page_admin_benchmark, title="Comparaison des modèles", url_path="admin-benchmark", icon=":material/compare:"),
-                st.Page(page_admin_settings, title="Seuils et capacité", url_path="admin-settings", icon=":material/tune:"),
-                st.Page(page_admin_drift, title="Surveillance du modèle", url_path="admin-drift", icon=":material/monitoring:"),
-                st.Page(page_admin_try, title="Banc d'essai", url_path="admin-try", icon=":material/science:"),
-            ],
-            "Accès & Gouvernance": [
-                st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations", icon=":material/person_add:"),
                 st.Page(page_admin_users, title="Utilisateurs", url_path="admin-users", icon=":material/manage_accounts:"),
-                st.Page(page_admin_audit, title="Journaux d'audit et d'accès", url_path="admin-audit", icon=":material/history:"),
-                st.Page(page_admin_catalog, title="Catalogue des données", url_path="admin-catalog", icon=":material/menu_book:"),
-                st.Page(page_admin_governance, title="Gouvernance", url_path="admin-governance", icon=":material/verified_user:"),
-                st.Page(page_admin_system_status, title="État du système", url_path="admin-system", icon=":material/dns:"),
+                st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations", icon=":material/person_add:"),
+                st.Page(page_admin_security, title="Sécurité & Journaux", url_path="admin-security", icon=":material/security:"),
+                st.Page(page_admin_system_status, title="Administration plateforme", url_path="admin-system", icon=":material/dns:"),
             ],
-            "Session": [
+            "Supervision & Gouvernance": [
+                st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations", icon=":material/notification_important:"),
+                st.Page(page_admin_settings, title="Seuils opérationnels", url_path="admin-settings", icon=":material/tune:"),
+                st.Page(page_admin_catalog, title="Catalogue des données", url_path="admin-catalog", icon=":material/menu_book:"),
+                st.Page(page_admin_governance, title="Gouvernance RGPD", url_path="admin-governance", icon=":material/verified_user:"),
+            ],
+            "Compte": [
                 st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),
             ],
         }
     else:
         pages = {
-            "Traitement des alertes": [
+            "Analyse & Détection": [
                 st.Page(page_analyst_alerts, title="Mes alertes", url_path="mes-alertes", icon=":material/gpp_maybe:"),
-                st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
+                st.Page(page_analyst_dashboard, title="Dashboard analytique", url_path="analyst-dashboard", icon=":material/dashboard:"),
+                st.Page(page_analyst_transactions, title="Analyse des transactions", url_path="analyst-transactions", icon=":material/search:"),
+                st.Page(page_analyst_models, title="Modèles ML & SHAP", url_path="analyst-models", icon=":material/model_training:"),
+                st.Page(page_analyst_bi, title="Visualisations & Power BI", url_path="analyst-bi", icon=":material/analytics:"),
             ],
-            "Suivi & Compte": [
+            "Suivi & Profil": [
+                st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
                 st.Page(page_analyst_stats, title="Mes statistiques", url_path="mes-statistiques", icon=":material/bar_chart:"),
                 st.Page(page_analyst_history, title="Mon historique", url_path="mon-historique", icon=":material/history:"),
                 st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),

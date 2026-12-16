@@ -315,6 +315,21 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès réservé à l'administrateur.")
         return user
 
+    def require_analyst(
+        user: Dict[str, Any] = Depends(require_ready_user),
+        conn=Depends(get_db),
+    ) -> Dict[str, Any]:
+        if user["role"] != "analyst":
+            _safe_log(
+                conn,
+                analyst_id=user["analyst_id"],
+                action="analyst_access",
+                resource="analyst",
+                result="refusé",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès réservé à l'analyste.")
+        return user
+
     def require_reauth(
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
@@ -516,6 +531,58 @@ def create_app(
         events = service.list_events_for_analyst(conn, user["login"], limit=limit, offset=offset)
         _safe_log(conn, analyst_id=user["analyst_id"], action="read_my_history", resource="history:me", result="autorisé")
         return {"events": events, "count": len(events), "limit": limit, "offset": offset}
+
+    @app.get("/analyst/analytics")
+    def analyst_analytics_route(
+        analyst: Dict[str, Any] = Depends(require_analyst),
+        conn=Depends(get_db),
+    ):
+        from src.mart.export_mart_to_postgres import get_bi_dashboard_overview
+
+        schema_name = os.getenv("POSTGRES_BI_SCHEMA", "mart")
+        bi_data = get_bi_dashboard_overview(conn, schema_name=schema_name)
+        info_fn = model_info_fn or _default_model_info
+        model_info = info_fn(conn)
+        _safe_log(conn, analyst_id=analyst["analyst_id"], action="read_analyst_analytics", resource="analyst:analytics", result="autorisé")
+        return {"bi": bi_data, "model": model_info}
+
+    @app.get("/analyst/models/info")
+    def analyst_model_info_route(
+        analyst: Dict[str, Any] = Depends(require_analyst),
+        conn=Depends(get_db),
+    ):
+        fn = model_info_fn or _default_model_info
+        _safe_log(conn, analyst_id=analyst["analyst_id"], action="read_analyst_model_info", resource="analyst:models:info", result="autorisé")
+        return fn(conn)
+
+    @app.get("/analyst/models/benchmark")
+    def analyst_model_benchmark_route(
+        analyst: Dict[str, Any] = Depends(require_analyst),
+        conn=Depends(get_db),
+    ):
+        import json
+        from pathlib import Path
+
+        bench_path = Path(os.getenv("BENCHMARK_RESULTS_PATH", "lakehouse/gold/model_benchmark/benchmark_results.json"))
+        _safe_log(conn, analyst_id=analyst["analyst_id"], action="read_analyst_benchmark", resource="analyst:models:benchmark", result="autorisé")
+        if not bench_path.exists():
+            return {"available": False, "models": [], "figures": []}
+        try:
+            payload = json.loads(bench_path.read_text(encoding="utf-8"))
+            payload["available"] = True
+            return payload
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Lecture benchmark impossible : {exc}")
+
+    @app.post("/analyst/models/try")
+    def analyst_model_try_route(
+        body: ModelTryRequest,
+        analyst: Dict[str, Any] = Depends(require_analyst),
+        conn=Depends(get_db),
+    ):
+        fn = model_try_fn or _default_model_try
+        _safe_log(conn, analyst_id=analyst["analyst_id"], action="analyst_try_model", resource="analyst:models:try", result="autorisé")
+        return fn(conn, body)
 
     # --- Routes Administrateur (403 pour analyst) ----------------------------
     @app.post("/alerts/{alert_id}/reassign")
@@ -725,6 +792,39 @@ def create_app(
         fn = model_try_fn or _default_model_try
         _safe_log(conn, analyst_id=admin["analyst_id"], action="try_model", resource="model:try", result="autorisé")
         return fn(conn, body)
+
+    @app.get("/admin/security/overview")
+    def admin_security_overview_route(
+        admin: Dict[str, Any] = Depends(require_admin),
+        conn=Depends(get_db),
+    ):
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT analyst_id, login, display_name, role, status, active,
+                       failed_attempts, locked_until, last_login_at, must_change_password
+                FROM analysts
+                ORDER BY analyst_id ASC;
+                """
+            )
+            users_sec = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS active_revocations
+                FROM revoked_tokens
+                WHERE expires_at > NOW();
+                """
+            )
+            rev_row = cur.fetchone() or {"active_revocations": 0}
+        access_events = service.list_access_logs(conn, limit=150)
+        _safe_log(conn, analyst_id=admin["analyst_id"], action="read_security_overview", resource="admin:security", result="autorisé")
+        return {
+            "accounts": users_sec,
+            "locked_accounts": [u for u in users_sec if u.get("locked_until") is not None],
+            "failed_attempts_accounts": [u for u in users_sec if int(u.get("failed_attempts") or 0) > 0],
+            "active_revocations": int(rev_row.get("active_revocations", 0)),
+            "access_logs": access_events,
+        }
 
     @app.get("/admin/models/benchmark")
     def admin_model_benchmark_route(

@@ -100,28 +100,25 @@ def _extract_detail(resp: requests.Response, fallback: str) -> str:
 
 
 def allowed_page_keys_for_role(role: str) -> List[str]:
-    """Retourne les clés de pages visibles selon le rôle ('analyst' ou 'admin')."""
+    """Retourne deux ensembles strictement disjoints de pages selon le rôle ('analyst' ou 'admin')."""
     if role == "admin":
         return [
             "admin_dashboard",
-            "admin_bi",
-            "admin_escalations",
-            "admin_alerts",
-            "admin_registrations",
             "admin_users",
-            "admin_audit",
+            "admin_registrations",
+            "admin_security",
+            "admin_system",
+            "admin_escalations",
             "admin_settings",
-            "admin_model",
-            "admin_benchmark",
-            "admin_drift",
-            "admin_try",
             "admin_catalog",
             "admin_governance",
-            "admin_system",
             "account",
         ]
     return [
+        "analyst_dashboard",
+        "analyst_models",
         "analyst_alerts",
+        "analyst_bi",
         "analyst_escalations",
         "analyst_stats",
         "analyst_history",
@@ -135,6 +132,15 @@ def ensure_admin_role(user: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
         return False, "Authentification requise."
     if user.get("role") != "admin":
         return False, "Accès refusé : cette page est réservée à l'administrateur."
+    return True, ""
+
+
+def ensure_analyst_role(user: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
+    """Vérification côté interface : refuse l'ouverture d'une page analytique à un non-analyste."""
+    if not user:
+        return False, "Authentification requise."
+    if user.get("role") != "analyst":
+        return False, "Accès refusé : cette page est réservée à l'analyste."
     return True, ""
 
 

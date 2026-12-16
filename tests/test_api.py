@@ -128,6 +128,7 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
         ("POST", "/admin/governance/retention", {"apply": False}),
         ("POST", "/admin/governance/erase", {"customer_id": "C123456"}),
         ("GET", "/admin/system-status", None),
+        ("GET", "/admin/security/overview", None),
         ("GET", "/admin/models/benchmark", None),
         (
             "POST",
@@ -614,5 +615,41 @@ def test_default_system_probe_and_governance_admin(monkeypatch, migrated_conn):
     service.create_user(migrated_conn, login="an_bench_blk", password="RootStrongPassPhrase!2026#9", role="analyst")
     tok_an = _login(client, "an_bench_blk", "RootStrongPassPhrase!2026#9", "analyst").json()["access_token"]
     assert client.get("/admin/models/benchmark", headers={"Authorization": f"Bearer {tok_an}"}).status_code == 403
+
+
+def test_strict_analyst_admin_separation_routes(api_env):
+    """Vérifie la séparation stricte côté backend : l'analyste accède à /analyst/*, l'admin reçoit 403 dessus."""
+    client, conn, _ = api_env
+    pw = "RootStrongPassPhrase!2026#9"
+    service.create_user(conn, login="an_sep", password=pw, role="analyst")
+    service.create_user(conn, login="adm_sep", password=pw, role="admin")
+    tok_an = _login(client, "an_sep", pw, "analyst").json()["access_token"]
+    tok_adm = _login(client, "adm_sep", pw, "admin").json()["access_token"]
+    h_an = {"Authorization": f"Bearer {tok_an}"}
+    h_adm = {"Authorization": f"Bearer {tok_adm}"}
+
+    # Analyste autorisé sur ses routes analytiques / modèles / SHAP
+    assert client.get("/analyst/models/info", headers=h_an).status_code == 200
+    assert client.get("/analyst/models/benchmark", headers=h_an).status_code == 200
+    assert client.get("/analyst/analytics", headers=h_an).status_code == 200
+    assert client.post(
+        "/analyst/models/try",
+        headers=h_an,
+        json={"step": 600, "type": "TRANSFER", "amount": 1000.0, "oldbalanceOrg": 1000.0, "newbalanceOrig": 0.0, "oldbalanceDest": 0.0, "newbalanceDest": 1000.0},
+    ).status_code == 200
+
+    # Admin refusé (403) sur toutes les routes analytiques réservées à l'analyste
+    assert client.get("/analyst/models/info", headers=h_adm).status_code == 403
+    assert client.get("/analyst/models/benchmark", headers=h_adm).status_code == 403
+    assert client.get("/analyst/analytics", headers=h_adm).status_code == 403
+    assert client.post(
+        "/analyst/models/try",
+        headers=h_adm,
+        json={"step": 600, "type": "TRANSFER", "amount": 1000.0, "oldbalanceOrg": 1000.0, "newbalanceOrig": 0.0, "oldbalanceDest": 0.0, "newbalanceDest": 1000.0},
+    ).status_code == 403
+
+    # Admin autorisé sur /admin/security/overview, analyste refusé (403)
+    assert client.get("/admin/security/overview", headers=h_adm).status_code == 200
+    assert client.get("/admin/security/overview", headers=h_an).status_code == 403
 
 

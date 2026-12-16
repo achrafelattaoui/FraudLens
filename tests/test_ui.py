@@ -13,11 +13,16 @@ from src.ui.client import (
 
 
 def test_role_navigation_excludes_admin_pages_for_analyst():
-    """Un analyste ne voit aucune page d'administration dans sa navigation."""
+    """Séparation stricte des deux espaces : Analyste (analytique/ML/BI) vs Admin (utilisateurs/sécurité/plateforme)."""
+    from src.ui.client import ensure_analyst_role
+
     analyst_pages = allowed_page_keys_for_role("analyst")
     assert not any(p.startswith("admin_") for p in analyst_pages)
     assert analyst_pages == [
+        "analyst_dashboard",
+        "analyst_models",
         "analyst_alerts",
+        "analyst_bi",
         "analyst_escalations",
         "analyst_stats",
         "analyst_history",
@@ -25,12 +30,20 @@ def test_role_navigation_excludes_admin_pages_for_analyst():
     ]
 
     admin_pages = allowed_page_keys_for_role("admin")
-    assert "admin_escalations" in admin_pages
+    assert not any(p.startswith("analyst_") for p in admin_pages)
     assert "admin_users" in admin_pages
-    assert "admin_try" in admin_pages
-    assert "admin_catalog" in admin_pages
-    assert "admin_governance" in admin_pages
+    assert "admin_security" in admin_pages
     assert "admin_system" in admin_pages
+    assert "admin_registrations" in admin_pages
+    # Aucune vue analytique / ML / BI / SHAP dans l'espace administrateur
+    for forbidden_in_admin in ("admin_bi", "admin_model", "admin_benchmark", "admin_drift", "admin_try"):
+        assert forbidden_in_admin not in admin_pages
+
+    ok_a, _ = ensure_analyst_role({"login": "alice", "role": "analyst"})
+    assert ok_a is True
+    ok_b, _ = ensure_analyst_role({"login": "root", "role": "admin"})
+    assert ok_b is False
+    assert ensure_analyst_role(None)[0] is False
 
 
 def test_ensure_admin_role_blocks_forced_analyst_access():
@@ -119,12 +132,16 @@ def test_streamlit_apptest_flows(monkeypatch):
     assert not any("Fraudes signalées" in str(m.value) for m in at_an.markdown)
     assert any("Mes alertes" in h.value for h in at_an.header)
 
-    # 4. Session admin -> "Fraudes signalées" visible dans la navigation / notifications
+    # 4. Session admin -> tableau de bord administratif + notifications
     def _mock_admin_api(method, path, **kwargs):
         if path == "/admin/notifications":
             return {"notifications": [], "unread_count": 2}
-        if path == "/stats":
-            return {"total": 10, "by_status": {"nouvelle": 5, "en_cours": 2}, "workload": []}
+        if path == "/admin/registrations":
+            return {"registrations": [], "count": 1}
+        if path == "/admin/security/overview":
+            return {"accounts": [{"active": True}], "locked_accounts": [], "failed_attempts_accounts": [], "active_revocations": 0, "access_logs": []}
+        if path == "/admin/system-status":
+            return {"services": [{"service": "PostgreSQL", "status": "ok", "detail": "Actif"}]}
         return {}
 
     monkeypatch.setattr("src.ui.client.api_request", _mock_admin_api)
@@ -646,6 +663,82 @@ def test_admin_benchmark_page_rbac_and_render(monkeypatch):
     assert any("Comparaison expérimentale des modèles" in h.value for h in at_adm.header)
     assert len(at_adm.multiselect) == 1
     assert len(at_adm.selectbox) == 1
+
+
+def test_analyst_analytics_and_cross_role_ui_blocking(monkeypatch):
+    """L'analyste accède aux vues analytiques/ML/BI ; l'admin est bloqué sur les pages analyste et inversement."""
+    from streamlit.testing.v1 import AppTest
+
+    def _mock_an_api(method, path, **kwargs):
+        if path == "/analyst/analytics":
+            return {
+                "bi": {
+                    "global_totals": {"nb_transactions": 318131, "nb_frauds": 415, "total_amount": 50000000.0},
+                    "fraud_by_type": [{"type": "TRANSFER", "fraud_rate": 0.01}],
+                    "alerts_summary": [{"decision": "bloquer simulé", "nb_alertes": 5}],
+                    "fact_sample_preview": [{"transaction_id": 1, "type": "TRANSFER", "amount": 5000.0, "isFraud": 1}],
+                    "model_performance": [{"day_index": 24, "precision": 1.0, "recall": 0.98}],
+                },
+                "model": {
+                    "algo": "xgboost",
+                    "model_alias": "production",
+                    "model_version": "3",
+                    "features_count": 13,
+                    "low_threshold": 0.000403,
+                    "high_threshold": 0.800526,
+                    "settings_version": 2,
+                    "metrics": {"val_pr_auc": 1.0, "test_pr_auc": 0.9832, "test_recall": 0.9829, "test_precision": 1.0},
+                },
+            }
+        if path == "/analyst/models/info":
+            return {
+                "algo": "xgboost",
+                "model_alias": "production",
+                "model_version": "3",
+                "features_count": 13,
+                "low_threshold": 0.000403,
+                "high_threshold": 0.800526,
+                "settings_version": 2,
+                "metrics": {"val_pr_auc": 1.0, "test_pr_auc": 0.9832},
+            }
+        if path == "/analyst/models/benchmark":
+            return {
+                "available": True,
+                "models": [
+                    {"rank": 1, "model": "GBTClassifier (Spark MLlib)", "family": "Supervisé", "precision": 1.0, "recall": 0.98, "f1_score": 0.99, "roc_auc": 0.99, "pr_auc": 0.98, "fpr": 0.0, "fnr": 0.02, "train_time_s": 63.8, "inference_time_ms": 1913.7},
+                    {"rank": 2, "model": "XGBoost (Optimisé)", "family": "Supervisé", "precision": 1.0, "recall": 0.94, "f1_score": 0.97, "roc_auc": 0.99, "pr_auc": 0.98, "fpr": 0.0, "fnr": 0.06, "train_time_s": 6.8, "inference_time_ms": 11.0},
+                ],
+                "shap_importance_xgb": [{"feature": "orig_emptied", "mean_abs_shap": 7.37}],
+            }
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_an_api)
+
+    for fn, expected_h in [
+        ("page_analyst_dashboard", "Dashboard analytique"),
+        ("page_analyst_models", "Analyse des modèles ML & SHAP"),
+        ("page_analyst_transactions", "Analyse des transactions"),
+        ("page_analyst_bi", "Visualisations & Power BI"),
+    ]:
+        at_an = AppTest.from_string(f"from src.ui.app import {fn}\n{fn}()", default_timeout=15)
+        at_an.session_state["auth_token"] = "tok_an"
+        at_an.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+        at_an.run()
+        assert any(expected_h in h.value for h in at_an.header)
+
+        # Un admin qui tente d'ouvrir directement une page analytique est bloqué
+        at_adm_blk = AppTest.from_string(f"from src.ui.app import {fn}\n{fn}()", default_timeout=15)
+        at_adm_blk.session_state["auth_token"] = "tok_adm"
+        at_adm_blk.session_state["auth_user"] = {"analyst_id": 1, "login": "adm1", "role": "admin", "must_change_password": False}
+        at_adm_blk.run()
+        assert any("Accès refusé" in e.value for e in at_adm_blk.error)
+
+    # Un analyste qui tente d'ouvrir page_admin_security est bloqué
+    at_an_blk = AppTest.from_string("from src.ui.app import page_admin_security\npage_admin_security()", default_timeout=15)
+    at_an_blk.session_state["auth_token"] = "tok_an"
+    at_an_blk.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+    at_an_blk.run()
+    assert any("Accès refusé" in e.value for e in at_an_blk.error)
 
 
 
