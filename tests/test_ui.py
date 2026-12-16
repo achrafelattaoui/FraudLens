@@ -540,5 +540,38 @@ def test_ui_light_theme_and_styles_xss_escaping():
     assert "fl-pill" in badge_html("ok")
 
 
+def test_login_and_logout_hide_sidebar_menu(monkeypatch):
+    """La page de connexion et le retour après déconnexion n'affichent aucun menu latéral."""
+    from streamlit.testing.v1 import AppTest
+
+    def _mock_auth_ui(method, path, **kwargs):
+        if path == "/admin/notifications":
+            return {"notifications": [], "unread_count": 0}
+        if path == "/admin/registrations":
+            return {"registrations": [], "count": 0}
+        if path == "/stats":
+            return {"total": 0, "by_status": {}, "workload": []}
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_auth_ui)
+
+    at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
+    assert len(at.sidebar) == 0
+    assert any('section[data-testid="stSidebar"]' in str(m.value) for m in at.markdown)
+
+    at.session_state["auth_token"] = "tok_adm"
+    at.session_state["auth_user"] = {"analyst_id": 1, "login": "adm", "role": "admin", "must_change_password": False}
+    at.run()
+    logout_btns = [b for b in at.sidebar.button if "Se déconnecter" in b.label]
+    assert logout_btns
+    logout_btns[0].click().run()
+
+    assert "auth_token" not in at.session_state
+    assert any("FraudLens — Connexion" in t.value for t in at.title)
+    assert any('section[data-testid="stSidebar"]' in str(m.value) for m in at.markdown)
+    at.run()
+    assert len(at.sidebar) == 0
+
+
 
 

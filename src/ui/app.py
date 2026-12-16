@@ -19,6 +19,7 @@ from src.ui.client import (
     ensure_admin_role,
 )
 from src.ui.styles import (
+    hide_sidebar,
     inject_global_styles,
     render_alert_banner,
     render_brand_header,
@@ -140,6 +141,7 @@ def _call_auth(
 
 
 def _render_login_page() -> None:
+    hide_sidebar()
     _, center, _ = st.columns([1, 2.2, 1])
     with center:
         render_brand_header("Détection et supervision des transactions financières")
@@ -225,6 +227,7 @@ def _render_login_page() -> None:
 
 
 def _render_force_password_change() -> None:
+    hide_sidebar()
     user = st.session_state["auth_user"]
     _, center, _ = st.columns([1, 2, 1])
     with center:
@@ -1219,11 +1222,17 @@ def main() -> None:
     token = st.session_state.get("auth_token")
     user = st.session_state.get("auth_user")
     if not token or not user:
-        _render_login_page()
+        st.navigation(
+            [st.Page(_render_login_page, title="Connexion", url_path="login")],
+            position="hidden",
+        ).run()
         return
 
     if user.get("must_change_password"):
-        _render_force_password_change()
+        st.navigation(
+            [st.Page(_render_force_password_change, title="Changement de mot de passe", url_path="change-password")],
+            position="hidden",
+        ).run()
         return
 
     with st.sidebar:

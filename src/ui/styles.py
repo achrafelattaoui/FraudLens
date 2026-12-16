@@ -53,7 +53,11 @@ def inject_global_styles() -> None:
             font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
         }
 
-        [data-testid="stDecoration"], #MainMenu, footer {
+        [data-testid="stDecoration"],
+        #MainMenu,
+        footer,
+        div[data-testid="stAppDeployButton"],
+        .stDeployButton {
             display: none !important;
         }
 
@@ -64,7 +68,7 @@ def inject_global_styles() -> None:
         }
 
         .block-container {
-            padding-top: 2rem !important;
+            padding-top: 3.75rem !important;
             padding-bottom: 3rem !important;
             max-width: 1360px !important;
         }
@@ -445,6 +449,23 @@ def inject_global_styles() -> None:
         .fl-shap-fill {
             height: 100%;
             border-radius: 999px;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def hide_sidebar() -> None:
+    """Masque complètement la barre latérale sur les écrans hors session (connexion / changement MDP)."""
+    st.markdown(
+        """
+        <style>
+        section[data-testid="stSidebar"],
+        div[data-testid="stSidebarNav"],
+        button[data-testid="stExpandSidebarButton"],
+        div[data-testid="collapsedControl"] {
+            display: none !important;
         }
         </style>
         """,
