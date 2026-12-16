@@ -577,7 +577,7 @@ def page_analyst_dashboard() -> None:
     if not _guard_analyst():
         return
     st.header("Dashboard analytique")
-    st.caption("Vue globale des transactions, du taux de fraude et des performances du modèle XGBoost.")
+    st.caption("Vue globale des transactions, tendances de fraude, performances du modèle XGBoost et export Power BI (en unités monétaires).")
     payload = _call_api("GET", "/analyst/analytics")
     if not payload:
         return
@@ -608,11 +608,37 @@ def page_analyst_dashboard() -> None:
     m3.metric("Rappel Test", f"{float(metrics.get('test_recall') or 0.0):.4f}")
     m4.metric("Précision Test", f"{float(metrics.get('test_precision') or 0.0):.4f}")
 
+    pbi_url = os.getenv("POWERBI_EMBED_URL", "").strip()
+    if pbi_url:
+        st.link_button("Ouvrir le rapport Power BI", pbi_url, type="primary")
+
     f_type = pd.DataFrame(bi.get("fraud_by_type") or [])
     if not f_type.empty:
+        types = sorted(f_type["type"].unique().tolist())
+        sel = st.multiselect("Filtrer par type d'opération", options=types, default=types, key="an_bi_types")
+        f_view = f_type[f_type["type"].isin(sel)] if sel else f_type
+        c1, c2 = st.columns(2)
+        with c1:
+            with st.container(border=True):
+                st.subheader("Taux de fraude par type d'opération")
+                render_fraud_rate_by_type_chart(f_view)
+        with c2:
+            with st.container(border=True):
+                st.subheader("Agrégats complets & export Power BI")
+                st.dataframe(f_view, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "Exporter CSV pour Power BI",
+                    data=f_view.to_csv(index=False).encode("utf-8"),
+                    file_name="fraudlens_powerbi_export.csv",
+                    mime="text/csv",
+                )
+
+    perf = pd.DataFrame(bi.get("model_performance") or [])
+    if not perf.empty:
         with st.container(border=True):
-            st.subheader("Taux de fraude par type d'opération")
-            render_fraud_rate_by_type_chart(f_type)
+            st.subheader("Évolution de la précision et du rappel (étiquettes simulées)")
+            render_precision_recall_chart(perf)
+            st.dataframe(perf, use_container_width=True, hide_index=True)
 
 
 def page_analyst_models() -> None:
@@ -717,49 +743,6 @@ def page_analyst_transactions() -> None:
             top_feats = (res.get("explanation") or {}).get("top_features") or []
             if top_feats:
                 factor_bars(top_feats)
-
-
-def page_analyst_bi() -> None:
-    if not _guard_analyst():
-        return
-    st.header("Visualisations & Power BI")
-    st.caption("Tendances de la fraude, filtres dynamiques, export Power BI et graphiques interactifs (en unités monétaires).")
-    payload = _call_api("GET", "/analyst/analytics")
-    if not payload:
-        return
-    data = payload.get("bi") or {}
-
-    pbi_url = os.getenv("POWERBI_EMBED_URL", "").strip()
-    if pbi_url:
-        st.link_button("Ouvrir le rapport Power BI", pbi_url, type="primary")
-
-    f_type = pd.DataFrame(data.get("fraud_by_type") or [])
-    if not f_type.empty:
-        types = sorted(f_type["type"].unique().tolist())
-        sel = st.multiselect("Filtrer par type d'opération", options=types, default=types, key="an_bi_types")
-        f_view = f_type[f_type["type"].isin(sel)] if sel else f_type
-        c1, c2 = st.columns(2)
-        with c1:
-            with st.container(border=True):
-                st.subheader("Taux de fraude par type")
-                render_fraud_rate_by_type_chart(f_view)
-        with c2:
-            with st.container(border=True):
-                st.subheader("Agrégats complets & export Power BI")
-                st.dataframe(f_view, use_container_width=True, hide_index=True)
-                st.download_button(
-                    "Exporter CSV pour Power BI",
-                    data=f_view.to_csv(index=False).encode("utf-8"),
-                    file_name="fraudlens_powerbi_export.csv",
-                    mime="text/csv",
-                )
-
-    perf = pd.DataFrame(data.get("model_performance") or [])
-    if not perf.empty:
-        with st.container(border=True):
-            st.subheader("Évolution de la précision et du rappel (étiquettes simulées)")
-            render_precision_recall_chart(perf)
-            st.dataframe(perf, use_container_width=True, hide_index=True)
 
 
 # --- Pages Administrateur ----------------------------------------------------
@@ -1838,7 +1821,6 @@ def main() -> None:
                 st.Page(page_analyst_transactions, title="Analyse des transactions", url_path="analyst-transactions", icon=":material/search:"),
                 st.Page(page_analyst_models, title="Modèles ML & SHAP", url_path="analyst-models", icon=":material/model_training:"),
                 st.Page(page_analyst_try, title="Banc d'essai", url_path="analyst-try", icon=":material/science:"),
-                st.Page(page_analyst_bi, title="Visualisations & Power BI", url_path="analyst-bi", icon=":material/analytics:"),
             ],
             "Suivi & Profil": [
                 st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),

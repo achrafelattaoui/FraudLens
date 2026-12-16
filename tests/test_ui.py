@@ -22,7 +22,6 @@ def test_role_navigation_excludes_admin_pages_for_analyst():
         "analyst_dashboard",
         "analyst_models",
         "analyst_alerts",
-        "analyst_bi",
         "analyst_escalations",
         "analyst_stats",
         "analyst_history",
@@ -728,13 +727,15 @@ def test_analyst_analytics_and_cross_role_ui_blocking(monkeypatch):
         ("page_analyst_dashboard", "Dashboard analytique"),
         ("page_analyst_models", "Analyse des modèles ML & SHAP"),
         ("page_analyst_transactions", "Analyse des transactions"),
-        ("page_analyst_bi", "Visualisations & Power BI"),
     ]:
         at_an = AppTest.from_string(f"from src.ui.app import {fn}\n{fn}()", default_timeout=15)
         at_an.session_state["auth_token"] = "tok_an"
         at_an.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
         at_an.run()
         assert any(expected_h in h.value for h in at_an.header)
+        if fn == "page_analyst_dashboard":
+            assert any("Agrégats complets & export Power BI" in s.value for s in at_an.subheader)
+            assert any("Évolution de la précision et du rappel" in s.value for s in at_an.subheader)
 
         # Un admin qui tente d'ouvrir directement une page analytique est bloqué
         at_adm_blk = AppTest.from_string(f"from src.ui.app import {fn}\n{fn}()", default_timeout=15)

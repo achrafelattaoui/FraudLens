@@ -229,7 +229,6 @@ def allowed_page_keys_for_role(role: str) -> List[str]:
         "analyst_dashboard",
         "analyst_models",
         "analyst_alerts",
-        "analyst_bi",
         "analyst_escalations",
         "analyst_stats",
         "analyst_history",
