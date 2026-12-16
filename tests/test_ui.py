@@ -91,8 +91,10 @@ def test_streamlit_apptest_flows(monkeypatch):
     from streamlit.testing.v1 import AppTest
 
     # 1. Connexion échouée -> message générique
+    from src.ui.client import ApiSessionExpiredError
+
     def _mock_fail_login(method, path, **kwargs):
-        raise Exception("Identifiant ou mot de passe invalide.")
+        raise ApiSessionExpiredError("Identifiant ou mot de passe invalide.")
 
     monkeypatch.setattr("src.ui.client.api_request", _mock_fail_login)
     at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
@@ -379,6 +381,11 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
         return {}
 
     monkeypatch.setattr("src.ui.client.api_request", _mock_journey_api)
+    monkeypatch.setattr("src.ui.client.probe_demo_status", lambda: False)
+    monkeypatch.setattr(
+        "src.ui.client.probe_services_health",
+        lambda: {"overall": "ok", "auth": {"ok": True}, "api": {"ok": True}},
+    )
 
     # 1. Connexion analyste -> changement de mot de passe obligatoire
     at_login = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
@@ -611,19 +618,20 @@ def test_login_and_logout_hide_sidebar_menu(monkeypatch):
     logout_btns[0].click().run()
 
     assert "auth_token" not in at.session_state
-    assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
+    assert any("Connexion à FraudLens" in t.value for t in at.title)
     at.run()
     assert len(at.sidebar) == 0
 
 
 def test_login_split_screen_and_password_toggle_ux(monkeypatch):
-    """Vérifie le rendu split-screen, le slogan, la validation et l'option de visibilité du mot de passe."""
+    """Vérifie la carte de connexion centrée, le texte d'aide, la validation et la visibilité du mot de passe."""
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setattr("src.ui.client.api_request", lambda *a, **kw: {})
+    monkeypatch.setattr("src.ui.client.probe_services_health", lambda: {"overall": "ok", "auth": {"ok": True}, "api": {"ok": True}})
     at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
-    assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
-    assert any("La confiance commence par une détection intelligente." in str(c.value) for c in at.caption)
+    assert any("Connexion à FraudLens" in t.value for t in at.title)
+    assert any("Sélectionnez votre espace" in str(c.value) for c in at.caption)
     assert len(at.toggle) >= 2
     # Basculer l'affichage du mot de passe analyste
     at.toggle(key="show_pw_analyst").set_value(True).run()
@@ -741,6 +749,88 @@ def test_analyst_analytics_and_cross_role_ui_blocking(monkeypatch):
     at_an_blk.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
     at_an_blk.run()
     assert any("Accès refusé" in e.value for e in at_an_blk.error)
+
+
+def test_http_client_retries_get_only_and_timeouts(monkeypatch):
+    """Vérifie les délais (3s, 10s), 2 retries sur GET uniquement et aucun retry sur POST."""
+    import requests
+    from src.ui import client as ui_client
+
+    assert ui_client.get_http_timeouts() == (3.0, 10.0)
+    monkeypatch.setattr("src.ui.client.time.sleep", lambda *_a: None)
+
+    calls_get = {"n": 0}
+
+    class _FakeResp:
+        def __init__(self, code, data, headers=None):
+            self.status_code = code
+            self._data = data
+            self.content = b"{}"
+            self.headers = headers or {}
+
+        def json(self):
+            return self._data
+
+    def _flaky_get(**kwargs):
+        calls_get["n"] += 1
+        assert kwargs["timeout"] == (3.0, 10.0)
+        if calls_get["n"] < 3:
+            raise requests.ConnectionError("transient")
+        return _FakeResp(200, {"ok": True})
+
+    monkeypatch.setattr("requests.request", _flaky_get)
+    assert ui_client.api_request("GET", "/alerts", token="tok") == {"ok": True}
+    assert calls_get["n"] == 3
+
+    calls_post = {"n": 0}
+
+    def _fail_post(**kwargs):
+        calls_post["n"] += 1
+        return _FakeResp(503, {"message": "down", "request_id": "req999"}, headers={"X-Request-ID": "req999"})
+
+    monkeypatch.setattr("requests.request", _fail_post)
+    with pytest.raises(ui_client.ApiServiceUnavailableError) as exc_info:
+        ui_client.api_request("POST", "/alerts/1/take", token="tok")
+    assert calls_post["n"] == 1
+    assert exc_info.value.request_id == "req999"
+
+
+def test_apptest_service_error_shows_clean_card_no_traceback(monkeypatch):
+    """Une erreur de service simulée affiche une carte claire avec bouton Réessayer et zéro trace."""
+    from streamlit.testing.v1 import AppTest
+    from src.ui.client import ApiServiceUnavailableError
+
+    def _raise_unavailable(*_a, **_kw):
+        raise ApiServiceUnavailableError(
+            "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+            request_id="sup123456",
+        )
+
+    monkeypatch.setattr("src.ui.client.api_request", _raise_unavailable)
+    monkeypatch.setattr("src.ui.client.probe_services_health", lambda: {"overall": "degraded", "auth": {"ok": True}, "api": {"ok": False}})
+
+    at = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at.session_state["auth_token"] = "tok_an"
+    at.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+    at.run()
+
+    assert len(at.exception) == 0
+    assert any("momentanément indisponible" in str(m.value) for m in at.markdown)
+    assert any("sup123456" in str(c.value) for c in at.caption)
+    assert any(b.label == "Réessayer" for b in at.button)
+
+
+def test_login_css_dimensions_and_responsive_rules():
+    """Contrôle CSS de la carte de connexion (520px, 48px, media query petit écran, 0 URL externe)."""
+    from src.ui.theme import GLOBAL_CSS, LOGIN_CHROME_CSS
+
+    assert "max-width: 520px" in GLOBAL_CSS
+    assert "min-height: 48px" in GLOBAL_CSS
+    assert "@media (max-height: 768px)" in GLOBAL_CSS
+    assert "display: none !important" in LOGIN_CHROME_CSS
+    assert "http://" not in GLOBAL_CSS
+    assert "https://" not in GLOBAL_CSS
+
 
 
 

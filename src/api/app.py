@@ -804,6 +804,119 @@ def create_app(
             "access_logs": access_events,
         }
 
+    @app.get("/admin/dashboard")
+    def admin_dashboard_route(
+        admin: Dict[str, Any] = Depends(require_admin),
+        conn=Depends(get_db),
+    ):
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*)::int AS total_alerts,
+                    COUNT(*) FILTER (WHERE status = 'nouvelle')::int AS alerts_to_take,
+                    COUNT(*) FILTER (WHERE status = 'confirmée')::int AS confirmed_alerts,
+                    COUNT(*) FILTER (WHERE status = 'rejetée')::int AS rejected_alerts,
+                    ROUND(AVG(EXTRACT(EPOCH FROM (verdict_at - created_at)) / 60.0)
+                        FILTER (WHERE verdict_at IS NOT NULL)::numeric, 2) AS avg_handling_minutes
+                FROM alerts;
+                """
+            )
+            al_row = dict(cur.fetchone() or {})
+            cur.execute(
+                """
+                SELECT
+                    DATE(created_at)::text AS day,
+                    decision,
+                    COUNT(*)::int AS count
+                FROM alerts
+                GROUP BY 1, 2
+                ORDER BY 1 ASC, 2 ASC;
+                """
+            )
+            by_day = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT
+                    analyst,
+                    COUNT(*)::int AS total_assigned,
+                    COUNT(*) FILTER (WHERE status = 'confirmée')::int AS confirmed,
+                    COUNT(*) FILTER (WHERE status = 'rejetée')::int AS rejected,
+                    ROUND(AVG(EXTRACT(EPOCH FROM (verdict_at - created_at)) / 60.0)
+                        FILTER (WHERE verdict_at IS NOT NULL)::numeric, 2) AS avg_handling_minutes
+                FROM alerts
+                WHERE analyst IS NOT NULL
+                GROUP BY analyst
+                ORDER BY total_assigned DESC;
+                """
+            )
+            workload = [dict(r) for r in cur.fetchall()]
+            cur.execute(
+                """
+                SELECT status, COUNT(*)::int AS count
+                FROM escalations
+                GROUP BY status;
+                """
+            )
+            esc_funnel = [dict(r) for r in cur.fetchall()]
+            cur.execute("SELECT COUNT(*)::int AS cnt FROM escalations WHERE status IN ('reçue', 'en_traitement');")
+            esc_pending = int((cur.fetchone() or {}).get("cnt", 0) or 0)
+            cur.execute(
+                """
+                SELECT report_id, window_label, drifted_share, dataset_drift, score_drift, created_at
+                FROM drift_reports
+                ORDER BY created_at DESC
+                LIMIT 1;
+                """
+            )
+            drift_row = cur.fetchone()
+            latest_drift = dict(drift_row) if drift_row else None
+
+            total_tx = 0
+            fraud_tx = 0
+            try:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(nb_transactions), 0)::bigint AS total_tx,
+                           COALESCE(SUM(nb_frauds), 0)::bigint AS fraud_tx
+                    FROM mart.cube_kpis
+                    WHERE grp_type = 0 AND grp_tranche = 0 AND grp_decision = 0;
+                    """
+                )
+                c_row = cur.fetchone() or {}
+                total_tx = int(c_row.get("total_tx", 0) or 0)
+                fraud_tx = int(c_row.get("fraud_tx", 0) or 0)
+            except Exception:
+                total_tx = 0
+                fraud_tx = 0
+
+        decided = int(al_row.get("confirmed_alerts") or 0) + int(al_row.get("rejected_alerts") or 0)
+        conf_rate = round((100.0 * int(al_row.get("confirmed_alerts") or 0) / decided), 2) if decided > 0 else 0.0
+        fraud_rate = round((100.0 * fraud_tx / total_tx), 4) if total_tx > 0 else 0.0
+        info_fn = model_info_fn or _default_model_info
+        try:
+            m_info = info_fn(conn)
+        except Exception:
+            m_info = {}
+
+        _safe_log(conn, analyst_id=admin["analyst_id"], action="read_admin_dashboard", resource="admin:dashboard", result="autorisé")
+        return {
+            "kpis": {
+                "total_transactions": total_tx,
+                "fraud_transactions": fraud_tx,
+                "fraud_rate_pct": fraud_rate,
+                "alerts_to_take": int(al_row.get("alerts_to_take") or 0),
+                "escalations_pending": esc_pending,
+                "confirmation_rate_pct": conf_rate,
+                "avg_handling_minutes": float(al_row.get("avg_handling_minutes") or 0.0),
+            },
+            "alerts_by_day_decision": by_day,
+            "analyst_workload": workload,
+            "escalation_funnel": esc_funnel,
+            "model": m_info,
+            "latest_drift": latest_drift,
+        }
+
     @app.get("/admin/models/benchmark")
     def admin_model_benchmark_route(
         admin: Dict[str, Any] = Depends(require_admin),
@@ -980,6 +1093,48 @@ def create_app(
             cur.execute("SELECT 1 AS ok;")
             ok = cur.fetchone() is not None
         return {"status": "ok", "postgres": ok, "api": "ok"}
+
+    @app.get("/health/ready")
+    def readiness_route():
+        pg_ok = False
+        model_ok = False
+        model_version = None
+        try:
+            with _open_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1 AS ok;")
+                    pg_ok = cur.fetchone() is not None
+                if pg_ok:
+                    if model_info_fn is not None:
+                        info = model_info_fn(conn)
+                        model_version = info.get("model_version")
+                        model_ok = bool(model_version)
+                    else:
+                        from mlflow.tracking import MlflowClient
+
+                        client_ml = MlflowClient(
+                            tracking_uri=os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
+                        )
+                        mv = client_ml.get_model_version_by_alias(
+                            os.getenv("MLFLOW_MODEL_NAME", "fraudlens-detector"),
+                            os.getenv("DEFAULT_MODEL_ALIAS", "production"),
+                        )
+                        model_version = str(mv.version)
+                        model_ok = True
+        except Exception:
+            pass
+        if not pg_ok or not model_ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Dépendance critique indisponible (PostgreSQL ou modèle production).",
+            )
+        return {
+            "status": "ready",
+            "postgres": True,
+            "production_model": True,
+            "model_version": model_version,
+            "api": "ok",
+        }
 
     @app.get("/admin/system-status")
     def admin_system_status_route(

@@ -181,14 +181,91 @@ button[data-testid="baseButton-secondary"]:hover,
 a[data-testid="stLinkButton"]:hover {
     background-color: var(--fl-bg) !important;
 }
+
+/* Carte de connexion centrée et large (520px, adaptée 1366x768, zoom 125/150% et mobile) */
+div[class*="st-key-fl_login_auth_card"] {
+    max-width: 520px !important;
+    width: min(520px, 94vw) !important;
+    margin: 12px auto 16px auto !important;
+    padding: 20px 28px !important;
+    background-color: var(--fl-surface) !important;
+    border: 1px solid var(--fl-border) !important;
+    border-radius: var(--fl-radius) !important;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] h1 {
+    font-size: clamp(1.5rem, 2.2vw, 1.85rem) !important;
+    line-height: 1.2 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] div[data-testid="stForm"] {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 6px 0 2px 0 !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] div[data-baseweb="input"] {
+    border: 1px solid #CBD5E1 !important;
+    border-radius: 8px !important;
+    background-color: #FFFFFF !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] input {
+    min-height: 48px !important;
+    font-size: 0.98rem !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] button[kind="primaryFormSubmit"],
+div[class*="st-key-fl_login_auth_card"] button[kind="primary"] {
+    min-height: 48px !important;
+    font-size: 1rem !important;
+}
+
+div[class*="st-key-fl_login_auth_card"] button[data-baseweb="tab"] {
+    font-size: 0.98rem !important;
+    font-weight: 600 !important;
+    padding: 8px 14px !important;
+}
+
+@media (max-height: 768px) {
+    .block-container {
+        padding-top: 56px !important;
+        padding-bottom: 16px !important;
+    }
+    div[class*="st-key-fl_login_auth_card"] {
+        margin: 4px auto 8px auto !important;
+        padding: 16px 22px !important;
+    }
+}
+</style>
+"""
+
+LOGIN_CHROME_CSS = """
+<style>
+section[data-testid="stSidebar"],
+button[data-testid="stSidebarCollapseButton"],
+div[data-testid="collapsedControl"] {
+    display: none !important;
+}
+.block-container {
+    padding-top: 28px !important;
+    padding-bottom: 20px !important;
+}
+header[data-testid="stHeader"] {
+    display: none !important;
+}
 </style>
 """
 
 
-def inject_theme() -> None:
+def inject_theme(*, authenticated: bool = True) -> None:
     """Applique la feuille de style statique et le logo FraudLens (seul usage de unsafe_allow_html)."""
-    st.markdown(GLOBAL_CSS, unsafe_allow_html=True)
-    if LOGO_PATH.exists():
+    css = GLOBAL_CSS if authenticated else (GLOBAL_CSS + LOGIN_CHROME_CSS)
+    st.markdown(css, unsafe_allow_html=True)
+    if authenticated and LOGO_PATH.exists():
         st.logo(str(LOGO_PATH), icon_image=str(LOGO_PATH))
 
 
@@ -317,6 +394,34 @@ def render_key_value_cards(items: List[Tuple[str, str, Optional[str]]]) -> None:
     for col, (label, value, detail) in zip(cols, items):
         with col:
             kpi_card(label, value, delta=detail)
+
+
+def render_service_error_card(
+    message: str = "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+    request_id: Optional[str] = None,
+    retry_key: str = "fl_service_retry",
+) -> None:
+    """Affiche une carte claire d'erreur de service sans aucune trace technique."""
+    with st.container(border=True):
+        st.badge("Service momentanément indisponible", icon=":material/cloud_off:", color="orange")
+        st.markdown(f"**{message}**")
+        if request_id:
+            st.caption(f"Référence support : `{request_id}`")
+        if st.button("Réessayer", key=retry_key, type="primary"):
+            st.rerun()
+
+
+def render_health_indicator(health_info: Dict[str, Any]) -> None:
+    """Affiche un petit témoin d'état (vert, orange, rouge) et le détail par service."""
+    overall = str((health_info or {}).get("overall") or "down")
+    if overall == "ok":
+        st.badge("Services opérationnels", icon=":material/check_circle:", color="green")
+    elif overall == "degraded":
+        st.badge("Mode dégradé", icon=":material/warning:", color="orange")
+        st.caption("Un des services de plateforme répond en mode dégradé.")
+    else:
+        st.badge("Services indisponibles", icon=":material/error:", color="red")
+        st.caption("Les services Auth/API sont momentanément injoignables.")
 
 
 def _relative_luminance(hex_color: str) -> float:

@@ -6,14 +6,21 @@
 
 ## 1. Préparation avant d'entrer en salle (H-10 min)
 
-1. Vérifier les ressources (`C:` >= `8 Go` requis par `demo.ps1`, recommandé >= `15 Go`) et lancer la remise à zéro + rejeu rapide + création interactive masquée des `4` comptes (`admin_principal`, `admin_secours`, `analyst_soc1`, `analyst_inscrit`) :
+1. Vérifier la plateforme et l'espace libre (`C:` >= `8 Go`) :
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\demo.ps1 -Rapide -SetupAccounts
+   .\scripts\start.ps1 -Profils base,app,bi,cdc
+   .\scripts\doctor.ps1
    ```
-2. Ce parcours crée (mots de passe **saisis**, jamais affichés) :
-   - **2 administrateurs** (`admin_principal` via CLI/admin, puis `admin_secours` avec `must_change_password = true`, max `3` admins actifs),
-   - **2 analystes** : un créé directement et un second passant par une **demande d'inscription** (`POST /auth/register`, statut `pending`) **approuvée par l'administrateur** (réauthentifié) au rôle `analyst`.
-   - En alternative manuelle : `.\.venv\Scripts\python.exe -m src.api.create_admin`, puis formulaire **Demander un compte** dans l'onglet **Espace analyste** de `http://127.0.0.1:8501` et approbation dans **Demandes d'inscription**.
+2. Initialiser de façon idempotente les **11 comptes fictifs de démonstration** (mots de passe aléatoires écrits uniquement dans `.demo_credentials.local`, jamais affichés) et simuler une activité réaliste via l'API :
+   ```powershell
+   .\.venv\Scripts\python.exe -m src.api.setup_demo_accounts
+   .\.venv\Scripts\python.exe -m scripts.seed_activity --max-actions 20
+   ```
+3. Répartition des **comptes fictifs** :
+   - **Administrateurs** : `hamza.elouazzani` (principal), `nadia.elidrissi` (secours).
+   - **Analystes actifs** : `youssef.elamrani`, `salma.benjelloun`, `karim.bennani`, `omar.chraibi`, `hajar.alaoui`, et `imane.tazi` (**changement de mot de passe obligatoire** à la 1re connexion).
+   - **Inscriptions en attente (`pending`)** : `mehdi.lahlou`, `khadija.berrada`.
+   - **Compte désactivé (`disabled`)** : `anass.fassi`.
 
 ---
 

@@ -47,6 +47,7 @@ _ROLE_ENV_MAP = {
     "batch": ("BATCH_PG_USER", "BATCH_PG_PASSWORD"),
     "grafana": ("GRAFANA_PG_USER", "GRAFANA_PG_PASSWORD"),
     "cdc": ("CDC_PG_USER", "CDC_PG_PASSWORD"),
+    "powerbi": ("POWERBI_PG_USER", "POWERBI_PG_PASSWORD"),
 }
 
 

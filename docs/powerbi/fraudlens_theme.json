@@ -1,0 +1,73 @@
+{
+  "name": "FraudLens Light",
+  "dataColors": [
+    "#2563EB",
+    "#DC2626",
+    "#B45309",
+    "#15803D",
+    "#1D4ED8",
+    "#6B7280",
+    "#0EA5E9",
+    "#64748B"
+  ],
+  "background": "#F7F8FA",
+  "foreground": "#1F2937",
+  "tableAccent": "#2563EB",
+  "good": "#15803D",
+  "neutral": "#B45309",
+  "bad": "#DC2626",
+  "maximum": "#DC2626",
+  "center": "#B45309",
+  "minimum": "#15803D",
+  "textClasses": {
+    "callout": {
+      "fontFace": "Segoe UI",
+      "fontSize": 26,
+      "color": "#1F2937"
+    },
+    "title": {
+      "fontFace": "Segoe UI Semibold",
+      "fontSize": 14,
+      "color": "#1F2937"
+    },
+    "header": {
+      "fontFace": "Segoe UI Semibold",
+      "fontSize": 11,
+      "color": "#1F2937"
+    },
+    "label": {
+      "fontFace": "Segoe UI",
+      "fontSize": 10,
+      "color": "#6B7280"
+    }
+  },
+  "visualStyles": {
+    "*": {
+      "*": {
+        "background": [
+          {
+            "color": { "solid": { "color": "#FFFFFF" } },
+            "transparency": 0
+          }
+        ],
+        "border": [
+          {
+            "show": true,
+            "color": { "solid": { "color": "#E5E7EB" } },
+            "radius": 12
+          }
+        ]
+      }
+    },
+    "page": {
+      "*": {
+        "background": [
+          {
+            "color": { "solid": { "color": "#F7F8FA" } },
+            "transparency": 0
+          }
+        ]
+      }
+    }
+  }
+}

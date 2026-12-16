@@ -222,6 +222,54 @@ def create_auth_app(
             ok = cur.fetchone() is not None
         return {"status": "ok", "postgres": ok, "auth": "ok"}
 
+    @app.get("/health/ready")
+    def readiness_route():
+        pg_ok = False
+        try:
+            with _open_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1 AS ok;")
+                    pg_ok = cur.fetchone() is not None
+        except Exception:
+            pg_ok = False
+        if not pg_ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Base de données indisponible.",
+            )
+        return {"status": "ready", "postgres": True, "auth": "ok"}
+
+    @app.get("/auth/demo-status")
+    def demo_status_route():
+        if not is_dev_environment():
+            return {"demo_mode": False, "demo_accounts_count": 0}
+        demo_logins = (
+            "hamza.elouazzani",
+            "nadia.elidrissi",
+            "youssef.elamrani",
+            "salma.benjelloun",
+            "karim.bennani",
+            "imane.tazi",
+            "omar.chraibi",
+            "hajar.alaoui",
+        )
+        cnt = 0
+        try:
+            with _open_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT COUNT(*)::int AS cnt FROM analysts WHERE login = ANY(%s) AND active = TRUE;",
+                        (list(demo_logins),),
+                    )
+                    row = cur.fetchone()
+                    if isinstance(row, dict):
+                        cnt = int(row.get("cnt", 0) or 0)
+                    elif row:
+                        cnt = int(row[0] or 0)
+        except Exception:
+            cnt = 0
+        return {"demo_mode": cnt > 0, "demo_accounts_count": cnt}
+
     @app.post("/auth/login")
     def login(body: LoginRequest, conn=Depends(get_db)):
         try:

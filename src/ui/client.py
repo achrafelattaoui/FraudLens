@@ -5,9 +5,17 @@ Les appels d'authentification et comptes passent par le microservice Auth
 """
 
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import requests
+
+
+def get_http_timeouts() -> Tuple[float, float]:
+    """Retourne (connect_timeout, read_timeout) en secondes (défaut 3 s / 10 s)."""
+    c_to = float(os.getenv("FRAUDLENS_HTTP_CONNECT_TIMEOUT", "3.0"))
+    r_to = float(os.getenv("FRAUDLENS_HTTP_READ_TIMEOUT", "10.0"))
+    return (max(0.5, c_to), max(1.0, r_to))
 
 
 def get_api_base_url() -> str:
@@ -27,7 +35,7 @@ def auth_request(
     token: Optional[str] = None,
     json_body: Optional[Dict[str, Any]] = None,
     params: Optional[Dict[str, Any]] = None,
-    timeout: float = 15.0,
+    timeout: Optional[Union[float, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
     """Exécute un appel HTTP vers le microservice Auth avec gestion 401/403."""
     return api_request(
@@ -50,7 +58,21 @@ class ApiPermissionDeniedError(Exception):
 
 
 class ApiRequestError(Exception):
-    """Erreur HTTP renvoyée par l'API."""
+    """Erreur HTTP 4xx renvoyée par l'API."""
+
+    def __init__(self, message: str, *, request_id: Optional[str] = None, status_code: Optional[int] = None):
+        super().__init__(message)
+        self.request_id = request_id
+        self.status_code = status_code
+
+
+class ApiServiceUnavailableError(Exception):
+    """Erreur réseau, délai dépassé ou erreur 5xx d'un microservice."""
+
+    def __init__(self, message: str, *, request_id: Optional[str] = None, status_code: Optional[int] = None):
+        super().__init__(message)
+        self.request_id = request_id
+        self.status_code = status_code
 
 
 def api_request(
@@ -61,42 +83,131 @@ def api_request(
     json_body: Optional[Dict[str, Any]] = None,
     params: Optional[Dict[str, Any]] = None,
     base_url: Optional[str] = None,
-    timeout: float = 15.0,
+    timeout: Optional[Union[float, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
-    """Exécute un appel HTTP vers l'API FastAPI avec gestion 401/403."""
+    """Exécute un appel HTTP vers l'API FastAPI avec retries GET (2 max) et gestion d'erreurs."""
     url = f"{(base_url or get_api_base_url()).rstrip('/')}{path}"
     headers: Dict[str, str] = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    resp = requests.request(
-        method=method.upper(),
-        url=url,
-        headers=headers,
-        json=json_body,
-        params=params,
-        timeout=timeout,
-    )
-    if resp.status_code == 401:
-        detail = _extract_detail(resp, "Session expirée ou jeton invalide.")
+    method_up = method.upper()
+    effective_timeout = timeout if timeout is not None else get_http_timeouts()
+    max_retries = 2 if method_up == "GET" else 0
+    backoff_base = 0.3
+
+    last_resp: Optional[requests.Response] = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            resp = requests.request(
+                method=method_up,
+                url=url,
+                headers=headers,
+                json=json_body,
+                params=params,
+                timeout=effective_timeout,
+            )
+            last_resp = resp
+            if resp.status_code < 500:
+                break
+            if attempt < max_retries:
+                time.sleep(backoff_base * (2**attempt))
+                continue
+        except requests.RequestException as exc:
+            if attempt < max_retries:
+                time.sleep(backoff_base * (2**attempt))
+                continue
+            raise ApiServiceUnavailableError(
+                "Le service est momentanément indisponible. Nouvelle tentative automatique…"
+            ) from exc
+
+    assert last_resp is not None
+    req_id = _extract_request_id(last_resp)
+
+    if last_resp.status_code == 401:
+        detail = _extract_detail(last_resp, "Session expirée ou jeton invalide.")
         raise ApiSessionExpiredError(detail)
-    if resp.status_code == 403:
-        detail = _extract_detail(resp, "Accès refusé.")
+    if last_resp.status_code == 403:
+        detail = _extract_detail(last_resp, "Accès refusé.")
         raise ApiPermissionDeniedError(detail)
-    if resp.status_code >= 400:
-        detail = _extract_detail(resp, f"Erreur API ({resp.status_code}).")
-        raise ApiRequestError(detail)
-    return resp.json() if resp.content else {}
+    if last_resp.status_code >= 500:
+        raise ApiServiceUnavailableError(
+            "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+            request_id=req_id,
+            status_code=last_resp.status_code,
+        )
+    if last_resp.status_code >= 400:
+        detail = _extract_detail(last_resp, f"Erreur API ({last_resp.status_code}).")
+        raise ApiRequestError(detail, request_id=req_id, status_code=last_resp.status_code)
+    return last_resp.json() if last_resp.content else {}
+
+
+def _extract_request_id(resp: requests.Response) -> Optional[str]:
+    hdr = getattr(resp, "headers", None)
+    if hdr and isinstance(hdr, dict) or (hdr is not None and hasattr(hdr, "get")):
+        rid = hdr.get("X-Request-ID") or hdr.get("x-request-id")
+        if rid:
+            return str(rid)
+    try:
+        data = resp.json()
+        if isinstance(data, dict) and data.get("request_id"):
+            return str(data["request_id"])
+    except Exception:
+        pass
+    return None
 
 
 def _extract_detail(resp: requests.Response, fallback: str) -> str:
     try:
         data = resp.json()
-        if isinstance(data, dict) and "detail" in data:
-            return str(data["detail"])
+        if isinstance(data, dict):
+            if "message" in data and data["message"]:
+                return str(data["message"])
+            if "detail" in data and data["detail"]:
+                return str(data["detail"])
     except Exception:
         pass
     return fallback
+
+
+def probe_services_health() -> Dict[str, Any]:
+    """Interroge `/health/ready` sur Auth et API sans lever d'exception."""
+    results: Dict[str, Dict[str, Any]] = {}
+    for key, base in (("auth", get_auth_base_url()), ("api", get_api_base_url())):
+        try:
+            r = requests.request(method="GET", url=f"{base}/health/ready", timeout=(2.0, 3.0))
+            if r.status_code == 200:
+                results[key] = {"ok": True, "status": "ok", "detail": "Prêt"}
+            else:
+                results[key] = {"ok": False, "status": "degraded", "detail": f"HTTP {r.status_code}"}
+        except Exception:
+            results[key] = {"ok": False, "status": "down", "detail": "Injoignable"}
+
+    auth_ok = results["auth"]["ok"]
+    api_ok = results["api"]["ok"]
+    if auth_ok and api_ok:
+        overall = "ok"
+    elif auth_ok or api_ok:
+        overall = "degraded"
+    else:
+        overall = "down"
+    return {"overall": overall, "auth": results["auth"], "api": results["api"]}
+
+
+def probe_demo_status() -> bool:
+    """Vérifie sans exception si l'environnement de démonstration est actif."""
+    try:
+        r = requests.request(
+            method="GET",
+            url=f"{get_auth_base_url()}/auth/demo-status",
+            timeout=(1.5, 2.5),
+        )
+        if r.status_code == 200 and isinstance(r.json(), dict):
+            return bool(r.json().get("demo_mode", False))
+    except Exception:
+        pass
+    return False
 
 
 def allowed_page_keys_for_role(role: str) -> List[str]:

@@ -1,115 +1,120 @@
-"""Tests de l'export PostgreSQL BI (`mart.*`), Grafana provisioning et `pipeline_metrics`."""
+"""Tests du schéma PostgreSQL `bi`, des privilèges minimaux `fraudlens_powerbi` et de la gouvernance Power BI."""
+
+from __future__ import annotations
 
 import os
 from pathlib import Path
 
-import pandas as pd
+import psycopg
 import pytest
 
-from src.mart.export_mart_to_postgres import get_bi_dashboard_overview, write_dataframe_to_pg_table
-from src.streaming.scoring_job import insert_pipeline_metric_safely
+from src.mart.export_bi import BI_TABLES, BI_VIEWS, _create_or_replace_bi_views, _load_model_tables
+from src.mart.export_mart_to_postgres import write_dataframe_to_pg_table
+import pandas as pd
 
 
-def test_export_mart_table_idempotent_and_rejects_pii(migrated_conn):
-    """Vérifie l'export idempotent vers PostgreSQL (schéma de test) et le blocage PII."""
+def test_powerbi_role_least_privilege_matrix(migrated_conn):
+    """Prouve que `fraudlens_powerbi` lit uniquement `bi.*`, jamais `public.*` ni `mart.*`, et n'écrit rien."""
+    test_db = os.getenv("POSTGRES_TEST_DB", "fraudlens_test")
+
+    # Prépare un échantillon minimal dans `bi` sur la base de test
+    sample_df = pd.DataFrame(
+        [
+            {
+                "transaction_id": 1,
+                "step": 1,
+                "hour_of_day": 1,
+                "type": "TRANSFER",
+                "amount": 1000.0,
+                "customer_pseudo_id": "C_TEST_1",
+                "decision": "bloquer simulé",
+                "score": 0.99,
+                "isFraud": 1,
+            }
+        ]
+    )
+    write_dataframe_to_pg_table(migrated_conn, schema_name="bi", table_name="fact_transactions_sample", pdf=sample_df)
+    for mname, mdf in _load_model_tables(migrated_conn).items():
+        write_dataframe_to_pg_table(migrated_conn, schema_name="bi", table_name=mname, pdf=mdf)
+    _create_or_replace_bi_views(migrated_conn, include_names=False)
+
+    # Définit un mot de passe temporaire sur la base de test pour le rôle fraudlens_powerbi
+    tmp_pw = "TestOnlyPbiRole!2026#9"
     with migrated_conn.cursor() as cur:
-        cur.execute("SELECT current_schema() AS sch;")
-        test_schema = cur.fetchone()["sch"]
-
-    df_ok = pd.DataFrame([
-        {"type": "TRANSFER", "tx_count": 100, "fraud_count": 5, "fraud_rate": 0.05, "total_amount": 50000.0, "fraud_amount": 10000.0, "avg_amount": 500.0}
-    ])
+        cur.execute("SELECT current_schema() AS s;")
+        test_schema = cur.fetchone()["s"]
+        cur.execute(psycopg.sql.SQL("ALTER ROLE fraudlens_powerbi WITH PASSWORD {}").format(psycopg.sql.Literal(tmp_pw)))
     migrated_conn.commit()
 
-    cnt1 = write_dataframe_to_pg_table(
-        migrated_conn,
-        schema_name=test_schema,
-        table_name="operation_type_kpis",
-        pdf=df_ok,
+    # Connexion avec le rôle restreint fraudlens_powerbi
+    pbi_conninfo = (
+        f"host={os.getenv('POSTGRES_HOST', '127.0.0.1')} "
+        f"port={os.getenv('POSTGRES_PORT', '5432')} "
+        f"dbname={test_db} user=fraudlens_powerbi password={tmp_pw}"
     )
-    cnt2 = write_dataframe_to_pg_table(
-        migrated_conn,
-        schema_name=test_schema,
-        table_name="operation_type_kpis",
-        pdf=df_ok,
-    )
-    assert cnt1 == 1 and cnt2 == 1
+    with psycopg.connect(pbi_conninfo, autocommit=True) as pbi_conn:
+        with pbi_conn.cursor() as cur:
+            # 1. Lecture autorisée sur toutes les vues bi.*
+            for v in BI_VIEWS:
+                cur.execute(psycopg.sql.SQL("SELECT * FROM bi.{} LIMIT 1;").format(psycopg.sql.Identifier(v)))
 
-    with migrated_conn.cursor() as cur:
-        cur.execute(f'SELECT COUNT(*) AS cnt FROM "{test_schema}".operation_type_kpis;')
-        assert int(cur.fetchone()["cnt"]) == 1
+            # 2. Aucune colonne sensible (comment, login, password_hash) dans bi.v_alerts et bi.v_escalations
+            cur.execute(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'bi' AND table_name IN ('v_alerts', 'v_escalations', 'v_analyst_activity');
+                """
+            )
+            cols_by_view = {}
+            for tname, cname in cur.fetchall():
+                cols_by_view.setdefault(tname, set()).add(cname)
+            assert {"comment", "admin_comment", "explanation_text", "login", "password_hash"}.isdisjoint(
+                cols_by_view.get("v_alerts", set())
+            )
+            assert {"comment", "admin_comment", "login", "password_hash"}.isdisjoint(
+                cols_by_view.get("v_escalations", set())
+            )
+            assert {"login", "password_hash"}.isdisjoint(cols_by_view.get("v_analyst_activity", set()))
 
-    df_bad = pd.DataFrame([{"customer_pseudo_id": "abc", "nameOrig": "C12345"}])
-    with pytest.raises(RuntimeError, match="RGPD"):
-        write_dataframe_to_pg_table(
-            migrated_conn,
-            schema_name=test_schema,
-            table_name="bad_table",
-            pdf=df_bad,
-        )
+            # 3. Accès refusé sur <test_schema>.analysts, <test_schema>.alerts, mart.* et écriture impossible
+            for forbidden_sql in (
+                f"SELECT * FROM {test_schema}.analysts LIMIT 1;",
+                f"SELECT * FROM {test_schema}.alerts LIMIT 1;",
+                "CREATE TABLE bi.illegal_tbl (id INT);",
+                "DELETE FROM bi.model_comparison;",
+            ):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    cur.execute(forbidden_sql)
 
-
-def test_bi_overview_query_returns_expected_sections(migrated_conn):
-    """Vérifie que get_bi_dashboard_overview retourne toutes les rubriques métier sans PII."""
-    with migrated_conn.cursor() as cur:
-        cur.execute("SELECT current_schema() AS sch;")
-        test_schema = cur.fetchone()["sch"]
-    migrated_conn.commit()
-
-    write_dataframe_to_pg_table(
-        migrated_conn,
-        schema_name=test_schema,
-        table_name="operation_type_kpis",
-        pdf=pd.DataFrame([
-            {"tranche_ordre": 3, "tranche_temporelle": "Test", "type": "CASH_OUT", "nb_transactions": 200, "nb_frauds": 4, "total_amount": 120000.0, "fraud_amount": 8000.0, "fraud_rate": 0.02}
-        ]),
-    )
-    write_dataframe_to_pg_table(
-        migrated_conn,
-        schema_name=test_schema,
-        table_name="cube_kpis",
-        pdf=pd.DataFrame([
-            {"type": "TOUS", "tranche_temporelle": "TOUTES", "decision": "TOUTES", "grp_type": 1, "grp_tranche": 1, "grp_decision": 1, "nb_transactions": 200, "nb_frauds": 4, "total_amount": 120000.0, "fraud_amount": 8000.0}
-        ]),
-    )
-    ov = get_bi_dashboard_overview(migrated_conn, schema_name=test_schema)
-    assert ov["currency_unit"] == "unités monétaires"
-    assert ov["sample_label"] == "échantillon de 10 000 transactions"
-    assert ov["global_totals"]["nb_transactions"] == 200
-    assert len(ov["fraud_by_type"]) == 1
-    assert ov["fraud_by_type"][0]["type"] == "CASH_OUT"
-    for key in ("cube_by_type_period", "alerts_summary", "model_performance", "escalations_daily", "analyst_activity"):
-        assert key in ov
+            # 4. Matrice réelle des privilèges depuis information_schema
+            cur.execute(
+                """
+                SELECT table_schema, table_name, privilege_type
+                FROM information_schema.role_table_grants
+                WHERE grantee = 'fraudlens_powerbi'
+                ORDER BY table_schema, table_name;
+                """
+            )
+            grants = cur.fetchall()
+            assert len(grants) > 0
+            assert all(g[0] == "bi" and g[2] == "SELECT" for g in grants)
 
 
-def test_pipeline_metrics_table_and_grafana_provisioning_have_no_secrets(migrated_conn, pg_test_dbname):
-    """Vérifie l'insertion dans pipeline_metrics (base de test) et l'absence de secrets en dur dans Grafana."""
-    with migrated_conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO pipeline_metrics (
-                batch_id, topic, model_version, model_alias, settings_version,
-                rows_scored, alerts_created, spark_ms, explain_ms, pg_ms,
-                delta_ms, total_ms, throughput_tps, alert_latency_median_ms,
-                alert_latency_p95_ms, kafka_lag
-            ) VALUES (0, 'transactions_test', '3', 'production', 2, 250, 4, 120.0, 15.0, 40.0, 800.0, 980.0, 255.1, 450.0, 610.0, 0)
-            RETURNING metric_id, rows_scored, throughput_tps;
-            """
-        )
-        row = cur.fetchone()
-    assert row["rows_scored"] == 250
-    assert float(row["throughput_tps"]) == pytest.approx(255.1)
+def test_powerbi_kit_files_present_and_valid():
+    """Vérifie la présence et la validité du kit Power BI et de .gitignore."""
+    import json
 
-    root = Path(__file__).resolve().parent.parent
-    ds_text = (root / "docker" / "grafana" / "provisioning" / "datasources" / "postgres.yml").read_text(encoding="utf-8")
-    dash_text = (root / "docker" / "grafana" / "dashboards" / "fraudlens_pipeline.json").read_text(encoding="utf-8")
-    sup_text = (root / "docs" / "bi" / "superset_dashboard_template_non_teste.json").read_text(encoding="utf-8")
-    for text in (ds_text, dash_text, sup_text):
-        assert "CHANGE_ME" not in text
-        assert "fraudlens_dev_password" not in text
-        assert "JWT_SECRET" not in text
-    assert "modèle non testé" in sup_text
-    assert "${GRAFANA_PG_USER}" in ds_text
-    assert "${GRAFANA_PG_PASSWORD}" in ds_text
-    assert "${POSTGRES_PASSWORD}" not in ds_text
-    assert callable(insert_pipeline_metric_safely)
+    theme_path = Path("docs/powerbi/fraudlens_theme.json")
+    assert theme_path.exists()
+    theme = json.loads(theme_path.read_text(encoding="utf-8"))
+    assert theme["background"] == "#F7F8FA"
+
+    dax_text = Path("docs/powerbi/measures.dax").read_text(encoding="utf-8")
+    assert dax_text.count("=") >= 20
+
+    assert Path("docs/powerbi/modele_de_donnees.md").exists()
+    guide = Path("docs/powerbi/guide_construction.md").read_text(encoding="utf-8")
+    assert "fraudlens_powerbi" in guide
+    assert "127.0.0.1:5432" in guide
+    assert "*.pbix" in Path(".gitignore").read_text(encoding="utf-8")

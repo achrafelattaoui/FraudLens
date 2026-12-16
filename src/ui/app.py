@@ -16,6 +16,7 @@ from src.ui.client import (
     BANC_ESSAI_SCENARIOS,
     ApiPermissionDeniedError,
     ApiRequestError,
+    ApiServiceUnavailableError,
     ApiSessionExpiredError,
     ensure_admin_role,
     ensure_analyst_role,
@@ -25,18 +26,26 @@ from src.ui.theme import (
     alert_card,
     factor_bars,
     inject_theme,
+    render_health_indicator,
     render_key_value_cards,
     render_service_cards,
+    render_service_error_card,
     status_chip,
 )
 
+_auth_user = st.session_state.get("auth_user") or {}
+_is_authenticated = bool(
+    st.session_state.get("auth_token")
+    and _auth_user
+    and not _auth_user.get("must_change_password")
+)
 st.set_page_config(
     page_title="FraudLens",
     page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-inject_theme()
+inject_theme(authenticated=_is_authenticated)
 
 
 def _clear_session(message: Optional[str] = None) -> None:
@@ -92,11 +101,23 @@ def _call_api(
     except ApiPermissionDeniedError as exc:
         st.error(f"Accès refusé (403) : {exc}")
         return None
+    except ApiServiceUnavailableError as exc:
+        render_service_error_card(
+            str(exc),
+            request_id=exc.request_id,
+            retry_key=f"retry_cached_GET_{abs(hash(path)) % 100000}",
+        )
+        return None
     except ApiRequestError as exc:
         st.error(str(exc))
+        if exc.request_id:
+            st.caption(f"Référence support : `{exc.request_id}`")
         return None
-    except Exception as exc:
-        st.error(f"API indisponible : {exc}")
+    except Exception:
+        render_service_error_card(
+            "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+            retry_key=f"retry_cached_gen_GET_{abs(hash(path)) % 100000}",
+        )
         return None
 
 
@@ -127,11 +148,23 @@ def _call_cached_admin_api(path: str) -> Optional[Dict[str, Any]]:
     except ApiPermissionDeniedError as exc:
         st.error(f"Accès refusé (403) : {exc}")
         return None
+    except ApiServiceUnavailableError as exc:
+        render_service_error_card(
+            str(exc),
+            request_id=exc.request_id,
+            retry_key=f"retry_cached_GET_{abs(hash(path)) % 100000}",
+        )
+        return None
     except ApiRequestError as exc:
         st.error(str(exc))
+        if exc.request_id:
+            st.caption(f"Référence support : `{exc.request_id}`")
         return None
-    except Exception as exc:
-        st.error(f"API indisponible : {exc}")
+    except Exception:
+        render_service_error_card(
+            "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+            retry_key=f"retry_cached_gen_GET_{abs(hash(path)) % 100000}",
+        )
         return None
 
 
@@ -146,14 +179,20 @@ def _call_auth(
 
 
 def _render_login_page() -> None:
-    _, center_col, _ = st.columns([1, 1.4, 1])
+    _, center_col, _ = st.columns([0.8, 2.4, 0.8])
 
     with center_col:
         with st.container(border=True, key="fl_login_auth_card"):
-            if LOGO_PATH.exists():
-                st.image(str(LOGO_PATH), width=48)
-            st.title("Bienvenue sur FraudLens")
-            st.caption("La confiance commence par une détection intelligente. Connectez-vous à votre espace sécurisé.")
+            h_logo, h_title = st.columns([0.16, 0.84], vertical_alignment="center")
+            with h_logo:
+                if LOGO_PATH.exists():
+                    st.image(str(LOGO_PATH), width=44)
+            with h_title:
+                st.title("Connexion à FraudLens")
+            st.caption("Sélectionnez votre espace et saisissez vos identifiants.")
+            render_health_indicator(ui_client.probe_services_health())
+            if ui_client.probe_demo_status():
+                st.badge("Environnement de démonstration", icon=":material/science:", color="blue")
             if st.session_state.get("auth_notice"):
                 st.warning(st.session_state.pop("auth_notice"))
 
@@ -188,8 +227,21 @@ def _render_login_page() -> None:
                                 st.session_state["auth_token"] = data["access_token"]
                                 st.session_state["auth_user"] = data["user"]
                                 login_ok = True
-                            except Exception as exc:
+                            except ApiServiceUnavailableError as exc:
+                                render_service_error_card(
+                                    str(exc),
+                                    request_id=exc.request_id,
+                                    retry_key="retry_login_analyst",
+                                )
+                            except (ApiSessionExpiredError, ApiPermissionDeniedError, ApiRequestError) as exc:
                                 st.error(str(exc))
+                                if getattr(exc, "request_id", None):
+                                    st.caption(f"Référence support : `{exc.request_id}`")
+                            except Exception:
+                                render_service_error_card(
+                                    "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+                                    retry_key="retry_login_analyst_gen",
+                                )
                         if login_ok:
                             st.rerun()
 
@@ -223,8 +275,21 @@ def _render_login_page() -> None:
                                     base_url=ui_client.get_auth_base_url(),
                                 )
                                 st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
-                            except Exception as exc:
+                            except ApiServiceUnavailableError as exc:
+                                render_service_error_card(
+                                    str(exc),
+                                    request_id=exc.request_id,
+                                    retry_key="retry_register_analyst",
+                                )
+                            except ApiRequestError as exc:
                                 st.error(str(exc))
+                                if exc.request_id:
+                                    st.caption(f"Référence support : `{exc.request_id}`")
+                            except Exception:
+                                render_service_error_card(
+                                    "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+                                    retry_key="retry_register_analyst_gen",
+                                )
 
             with tab_adm:
                 show_pw_adm = st.session_state.get("show_pw_admin", False)
@@ -259,8 +324,21 @@ def _render_login_page() -> None:
                                 st.session_state["auth_token"] = data["access_token"]
                                 st.session_state["auth_user"] = data["user"]
                                 adm_ok = True
-                            except Exception as exc:
+                            except ApiServiceUnavailableError as exc:
+                                render_service_error_card(
+                                    str(exc),
+                                    request_id=exc.request_id,
+                                    retry_key="retry_login_admin",
+                                )
+                            except (ApiSessionExpiredError, ApiPermissionDeniedError, ApiRequestError) as exc:
                                 st.error(str(exc))
+                                if getattr(exc, "request_id", None):
+                                    st.caption(f"Référence support : `{exc.request_id}`")
+                            except Exception:
+                                render_service_error_card(
+                                    "Le service est momentanément indisponible. Nouvelle tentative automatique…",
+                                    retry_key="retry_login_admin_gen",
+                                )
                         if adm_ok:
                             st.rerun()
 
@@ -720,6 +798,61 @@ def page_admin_dashboard() -> None:
     if svcs:
         st.subheader("État des microservices")
         render_service_cards(svcs)
+
+    dash = _call_api("GET", "/admin/dashboard")
+    if dash:
+        k = dash.get("kpis") or {}
+        st.subheader("Indicateurs de supervision fraude et équipe")
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Transactions analysées", f"{int(k.get('total_transactions', 0)):,}".replace(",", " "))
+        k2.metric("Taux de fraude (échantillon)", f"{float(k.get('fraud_rate_pct', 0.0)):.4f} %")
+        k3.metric("Alertes à prendre", int(k.get("alerts_to_take", 0)))
+        k4, k5, k6 = st.columns(3)
+        k4.metric("Fraudes signalées en attente", int(k.get("escalations_pending", 0)))
+        k5.metric("Taux de confirmation des alertes", f"{float(k.get('confirmation_rate_pct', 0.0)):.1f} %")
+        k6.metric("Délai moyen de traitement", f"{float(k.get('avg_handling_minutes', 0.0)):.1f} min")
+
+        col_l, col_r = st.columns(2)
+        with col_l:
+            by_day = dash.get("alerts_by_day_decision") or []
+            if by_day:
+                st.markdown("**Volume quotidien des alertes par niveau de risque**")
+                df_day = pd.DataFrame(by_day).pivot_table(
+                    index="day", columns="decision", values="count", aggfunc="sum", fill_value=0
+                )
+                st.bar_chart(df_day)
+        with col_r:
+            funnel = dash.get("escalation_funnel") or []
+            if funnel:
+                st.markdown("**Entonnoir de traitement des signalements**")
+                df_fun = pd.DataFrame(funnel).set_index("status")[["count"]]
+                st.bar_chart(df_fun)
+
+        workload = dash.get("analyst_workload") or []
+        if workload:
+            st.markdown("**Charge et délai moyen de traitement par analyste**")
+            st.dataframe(pd.DataFrame(workload), use_container_width=True, hide_index=True)
+
+        m_col, d_col = st.columns(2)
+        with m_col:
+            m = dash.get("model") or {}
+            with st.container(border=True):
+                st.markdown("**Modèle en production**")
+                st.caption(
+                    f"Alias : @{m.get('model_alias', 'production')} (v{m.get('model_version', '—')}) · "
+                    f"Seuils : {m.get('low_threshold', '—')} / {m.get('high_threshold', '—')}"
+                )
+        with d_col:
+            dr = dash.get("latest_drift")
+            with st.container(border=True):
+                st.markdown("**Dernier rapport de dérive (Evidently)**")
+                if dr:
+                    st.caption(
+                        f"Fenêtre : {dr.get('window_label')} · Part dérivée : {float(dr.get('drifted_share', 0.0)) * 100:.1f} % · "
+                        f"Dérive jeu : {'Oui' if dr.get('dataset_drift') else 'Non'}"
+                    )
+                else:
+                    st.caption("Aucun rapport de dérive enregistré.")
 
     logs = ((sec or {}).get("access_logs") or [])[:15]
     if logs:
@@ -1252,8 +1385,8 @@ def page_admin_drift() -> None:
             st.info("Aucune métrique journalière disponible.")
 
 
-def page_admin_try() -> None:
-    if not _guard_admin():
+def page_analyst_try() -> None:
+    if not _guard_analyst():
         return
     st.header("Banc d'essai (simulation sans écriture)")
     st.caption("Testez le scoring et l'explicabilité TreeSHAP en direct sans écrire dans la base ni le lac de données.")
@@ -1276,7 +1409,7 @@ def page_admin_try() -> None:
     if run_try:
         res = _call_api(
             "POST",
-            "/model/try",
+            "/analyst/models/try",
             json_body={
                 "step": int(step),
                 "type": tx_type,
@@ -1631,6 +1764,9 @@ def main() -> None:
     with st.sidebar:
         st.markdown(f"**{user['login']}**")
         status_chip(user["role"])
+        render_health_indicator(ui_client.probe_services_health())
+        if ui_client.probe_demo_status():
+            st.badge("Environnement de démonstration", icon=":material/science:", color="blue")
         if user["role"] == "admin":
             notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
             unread = notifs.get("unread_count", 0) if notifs else 0
@@ -1668,6 +1804,7 @@ def main() -> None:
                 st.Page(page_analyst_dashboard, title="Dashboard analytique", url_path="analyst-dashboard", icon=":material/dashboard:"),
                 st.Page(page_analyst_transactions, title="Analyse des transactions", url_path="analyst-transactions", icon=":material/search:"),
                 st.Page(page_analyst_models, title="Modèles ML & SHAP", url_path="analyst-models", icon=":material/model_training:"),
+                st.Page(page_analyst_try, title="Banc d'essai", url_path="analyst-try", icon=":material/science:"),
                 st.Page(page_analyst_bi, title="Visualisations & Power BI", url_path="analyst-bi", icon=":material/analytics:"),
             ],
             "Suivi & Profil": [

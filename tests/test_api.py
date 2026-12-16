@@ -122,6 +122,7 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
         ("GET", "/admin/drift", None),
         ("GET", "/admin/performance", None),
         ("GET", "/admin/bi/overview", None),
+        ("GET", "/admin/dashboard", None),
         ("GET", "/admin/catalog", None),
         ("POST", "/admin/catalog/refresh", None),
         ("GET", "/admin/governance", None),
@@ -653,5 +654,22 @@ def test_strict_analyst_admin_separation_routes(api_env):
     assert client.get("/admin/security/overview", headers=h_an).status_code == 403
     assert client.auth_client.get("/admin/security/users", headers=h_adm).status_code == 200
     assert client.auth_client.get("/admin/security/users", headers=h_an).status_code == 403
+
+    # /health/ready et format d'erreur unifié (code, message, request_id, X-Request-ID)
+    r_ready_api = client.get("/health/ready")
+    assert r_ready_api.status_code == 200
+    assert r_ready_api.json()["production_model"] is True
+
+    r_ready_auth = client.auth_client.get("/health/ready")
+    assert r_ready_auth.status_code == 200
+    assert r_ready_auth.json()["postgres"] is True
+
+    r_err = client.get("/admin/security/overview", headers=h_an)
+    assert r_err.status_code == 403
+    err_body = r_err.json()
+    assert err_body["code"] == "FORBIDDEN"
+    assert err_body["message"]
+    assert err_body["request_id"]
+    assert r_err.headers.get("X-Request-ID") == err_body["request_id"]
 
 

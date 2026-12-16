@@ -342,7 +342,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8001/health >/dev/null || exit 1" ]
+      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8001/health/ready >/dev/null || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -392,7 +392,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8000/health >/dev/null || exit 1" ]
+      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8000/health/ready >/dev/null || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 10

@@ -20,3 +20,5 @@ mlruns/
 models/
 dist/
 desktop.ini
+.demo_credentials.local
+*.pbix

@@ -1,0 +1,68 @@
+// Mesures DAX officielles FraudLens (Power BI Desktop — schéma PostgreSQL `bi`)
+// Toutes les valeurs monétaires sont exprimées en unités monétaires.
+
+// 1. Nombre total de transactions (échantillon stratifié BI)
+Transactions totales = COUNTROWS('bi fact_transactions_sample')
+
+// 2. Nombre total de fraudes conservées dans l'échantillon
+Fraudes détectées = CALCULATE(COUNTROWS('bi fact_transactions_sample'), 'bi fact_transactions_sample'[isFraud] = 1)
+
+// 3. Taux de fraude (%) sur l'échantillon BI
+Taux de fraude (%) = DIVIDE([Fraudes détectées], [Transactions totales], 0)
+
+// 4. Montant total des transactions (unités monétaires)
+Montant total (unités monétaires) = SUM('bi fact_transactions_sample'[amount])
+
+// 5. Montant exposé à la fraude (unités monétaires)
+Montant exposé (unités monétaires) = CALCULATE(SUM('bi fact_transactions_sample'[amount]), 'bi fact_transactions_sample'[isFraud] = 1)
+
+// 6. Nombre total d'alertes opérationnelles
+Alertes totales = COUNTROWS('bi v_alerts')
+
+// 7. Alertes en attente de prise en charge ("nouvelle")
+Alertes à prendre = CALCULATE(COUNTROWS('bi v_alerts'), 'bi v_alerts'[status] = "nouvelle")
+
+// 8. Alertes en cours d'analyse
+Alertes en cours = CALCULATE(COUNTROWS('bi v_alerts'), 'bi v_alerts'[status] = "en_cours")
+
+// 9. Alertes confirmées comme fraude
+Alertes confirmées = CALCULATE(COUNTROWS('bi v_alerts'), 'bi v_alerts'[status] = "confirmée")
+
+// 10. Alertes rejetées (fausses alertes)
+Alertes rejetées = CALCULATE(COUNTROWS('bi v_alerts'), 'bi v_alerts'[status] = "rejetée")
+
+// 11. Taux de confirmation des alertes traitées (%)
+Taux de confirmation (%) = DIVIDE([Alertes confirmées], [Alertes confirmées] + [Alertes rejetées], 0)
+
+// 12. Délai moyen de traitement des alertes (minutes)
+Délai moyen de traitement (min) = AVERAGE('bi v_analyst_activity'[avg_handling_minutes])
+
+// 13. Charge moyenne d'alertes par analyste actif
+Charge moyenne par analyste = DIVIDE([Alertes totales], DISTINCTCOUNT('bi v_analyst_activity'[analyst_id]), 0)
+
+// 14. Nombre total de signalements transmis à l'administrateur
+Signalements totaux = COUNTROWS('bi v_escalations')
+
+// 15. Signalements en attente de décision administrateur
+Signalements en attente = CALCULATE(COUNTROWS('bi v_escalations'), 'bi v_escalations'[status] IN {"reçue", "en_traitement"})
+
+// 16. PR-AUC Test du modèle en production (@production)
+PR-AUC Modèle Production = CALCULATE(MAX('bi model_comparison'[test_pr_auc]), 'bi model_comparison'[is_production] = TRUE())
+
+// 17. Rappel Test du modèle en production (@production)
+Rappel Modèle Production = CALCULATE(MAX('bi model_comparison'[test_recall]), 'bi model_comparison'[is_production] = TRUE())
+
+// 18. Précision Test du modèle en production (@production)
+Précision Modèle Production = CALCULATE(MAX('bi model_comparison'[test_precision]), 'bi model_comparison'[is_production] = TRUE())
+
+// 19. Score F1 Test du modèle en production
+F1 Modèle Production = CALCULATE(MAX('bi model_comparison'[test_f1]), 'bi model_comparison'[is_production] = TRUE())
+
+// 20. Coût métier Test du modèle en production (unités monétaires)
+Coût métier Test (unités monétaires) = CALCULATE(MIN('bi model_comparison'[test_cost_um]), 'bi model_comparison'[is_production] = TRUE())
+
+// 21. Dernière part de variables en dérive (%)
+Part variables en dérive (%) = MAX('bi v_drift_reports'[drifted_share])
+
+// 22. Débit moyen de la voie rapide (tx/s)
+Débit moyen voie rapide (tx/s) = AVERAGE('bi v_pipeline_metrics'[throughput_tps])

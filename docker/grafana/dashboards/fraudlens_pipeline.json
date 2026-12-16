@@ -1,6 +1,34 @@
 {
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#2563EB",
+        "name": "Décisions modèle",
+        "rawQuery": "SELECT decided_at AS time, 'Modèle ' || chosen_algo || ' v' || chosen_version || ' : ' || reason AS text, 'model_decision' AS tags FROM model_decisions WHERE $__timeFilter(decided_at) ORDER BY decided_at ASC;",
+        "type": "tags"
+      },
+      {
+        "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#B45309",
+        "name": "Rapports de dérive",
+        "rawQuery": "SELECT created_at AS time, 'Dérive ' || window_label || ' (' || ROUND((drifted_share * 100)::numeric, 1) || '%)' AS text, 'drift' AS tags FROM drift_reports WHERE $__timeFilter(created_at) ORDER BY created_at ASC;",
+        "type": "tags"
+      }
+    ]
   },
   "editable": true,
   "fiscalYearStartMonth": 0,
@@ -9,14 +37,18 @@
   "links": [],
   "panels": [
     {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "Voie rapide",
+      "type": "row"
+    },
+    {
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
         "defaults": {
           "unit": "ops",
-          "custom": {
-            "fillOpacity": 12,
-            "lineWidth": 2
-          }
+          "custom": { "fillOpacity": 12, "lineWidth": 2 }
         },
         "overrides": [
           {
@@ -29,7 +61,7 @@
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 1 },
       "id": 1,
       "targets": [
         {
@@ -41,7 +73,7 @@
           "refId": "A"
         }
       ],
-      "title": "Débit voie rapide (tx/s) et lignes scorées",
+      "title": "Débit voie rapide (tx/s) et lots",
       "type": "timeseries"
     },
     {
@@ -49,35 +81,20 @@
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
-          "custom": {
-            "fillOpacity": 10,
-            "lineWidth": 2
-          }
+          "custom": { "fillOpacity": 10, "lineWidth": 2 }
         },
         "overrides": [
           {
-            "matcher": { "id": "byName", "options": "Latence alerte médiane (ms)" },
+            "matcher": { "id": "byName", "options": "Latence p50 (ms)" },
             "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#2563EB" } }]
           },
           {
-            "matcher": { "id": "byName", "options": "Latence alerte p95 (ms)" },
+            "matcher": { "id": "byName", "options": "Latence p95 (ms)" },
             "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#DC2626" } }]
-          },
-          {
-            "matcher": { "id": "byName", "options": "Spark (ms)" },
-            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#B45309" } }]
-          },
-          {
-            "matcher": { "id": "byName", "options": "PostgreSQL (ms)" },
-            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#15803D" } }]
-          },
-          {
-            "matcher": { "id": "byName", "options": "Delta (ms)" },
-            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#6B7280" } }]
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 1 },
       "id": 2,
       "targets": [
         {
@@ -85,11 +102,11 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT recorded_at AS time, alert_latency_median_ms AS \"Latence alerte médiane (ms)\", alert_latency_p95_ms AS \"Latence alerte p95 (ms)\", spark_ms AS \"Spark (ms)\", pg_ms AS \"PostgreSQL (ms)\", delta_ms AS \"Delta (ms)\" FROM pipeline_metrics WHERE $__timeFilter(recorded_at) ORDER BY recorded_at ASC;",
+          "rawSql": "SELECT recorded_at AS time, alert_latency_median_ms AS \"Latence p50 (ms)\", alert_latency_p95_ms AS \"Latence p95 (ms)\" FROM pipeline_metrics WHERE $__timeFilter(recorded_at) ORDER BY recorded_at ASC;",
           "refId": "A"
         }
       ],
-      "title": "Latence jusqu'à l'alerte et durées par étape (ms)",
+      "title": "Latence voie rapide p50 et p95 (ms)",
       "type": "timeseries"
     },
     {
@@ -98,22 +115,11 @@
         "defaults": {
           "unit": "short",
           "color": { "mode": "fixed", "fixedColor": "#B45309" },
-          "custom": {
-            "fillOpacity": 14,
-            "lineWidth": 2
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "#15803D", "value": null },
-              { "color": "#B45309", "value": 100 },
-              { "color": "#DC2626", "value": 500 }
-            ]
-          }
+          "custom": { "fillOpacity": 14, "lineWidth": 2 }
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 1 },
       "id": 3,
       "targets": [
         {
@@ -125,8 +131,15 @@
           "refId": "A"
         }
       ],
-      "title": "Taille de la file Kafka (retard)",
+      "title": "Retard Kafka (messages)",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "id": 101,
+      "title": "Qualité",
+      "type": "row"
     },
     {
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
@@ -143,7 +156,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 8 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
       "id": 4,
       "targets": [
         {
@@ -155,7 +168,7 @@
           "refId": "A"
         }
       ],
-      "title": "Alertes par décision et statut (unités monétaires)",
+      "title": "Qualité & rejets : alertes par décision et statut",
       "type": "table"
     },
     {
@@ -173,37 +186,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
-      "id": 5,
-      "targets": [
-        {
-          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT run_id, step_name, status, rows_processed, started_at, finished_at FROM batch_runs ORDER BY started_at DESC LIMIT 25;",
-          "refId": "A"
-        }
-      ],
-      "title": "État du DAG Airflow et des exécutions batch",
-      "type": "table"
-    },
-    {
-      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
-      "fieldConfig": {
-        "defaults": {
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "#15803D", "value": null },
-              { "color": "#B45309", "value": 1 },
-              { "color": "#DC2626", "value": 10 }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
       "id": 6,
       "targets": [
         {
@@ -215,17 +198,55 @@
           "refId": "A"
         }
       ],
-      "title": "Dérive du modèle (Evidently)",
+      "title": "Dérive des données et des scores (Evidently)",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "id": 102,
+      "title": "Orchestration",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#15803D", "value": null },
+              { "color": "#B45309", "value": 1 },
+              { "color": "#DC2626", "value": 10 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 19 },
+      "id": 5,
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT run_id, step_name, status, rows_processed, started_at, finished_at FROM batch_runs ORDER BY started_at DESC LIMIT 25;",
+          "refId": "A"
+        }
+      ],
+      "title": "Derniers runs du DAG Airflow et exécutions batch",
       "type": "table"
     }
   ],
-  "refresh": "15s",
+  "refresh": "10s",
   "schemaVersion": 39,
+  "style": "light",
   "tags": ["fraudlens", "monitoring", "streaming"],
   "templating": { "list": [] },
   "time": { "from": "now-6h", "to": "now" },
   "timezone": "utc",
   "title": "FraudLens - Supervision Pipeline et Modele",
   "uid": "fraudlens-pipeline-v1",
-  "version": 1
+  "version": 2
 }
