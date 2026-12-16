@@ -112,6 +112,7 @@ def allowed_page_keys_for_role(role: str) -> List[str]:
             "admin_audit",
             "admin_settings",
             "admin_model",
+            "admin_benchmark",
             "admin_drift",
             "admin_try",
             "admin_catalog",

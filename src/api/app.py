@@ -726,6 +726,25 @@ def create_app(
         _safe_log(conn, analyst_id=admin["analyst_id"], action="try_model", resource="model:try", result="autorisé")
         return fn(conn, body)
 
+    @app.get("/admin/models/benchmark")
+    def admin_model_benchmark_route(
+        admin: Dict[str, Any] = Depends(require_admin),
+        conn=Depends(get_db),
+    ):
+        import json
+        from pathlib import Path
+
+        bench_path = Path(os.getenv("BENCHMARK_RESULTS_PATH", "lakehouse/gold/model_benchmark/benchmark_results.json"))
+        _safe_log(conn, analyst_id=admin["analyst_id"], action="read_model_benchmark", resource="admin:models:benchmark", result="autorisé")
+        if not bench_path.exists():
+            return {"available": False, "models": [], "figures": []}
+        try:
+            payload = json.loads(bench_path.read_text(encoding="utf-8"))
+            payload["available"] = True
+            return payload
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Lecture benchmark impossible : {exc}")
+
     @app.get("/admin/catalog")
     def admin_catalog_route(
         layer: Optional[str] = Query(default=None),

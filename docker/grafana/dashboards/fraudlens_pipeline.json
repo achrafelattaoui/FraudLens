@@ -12,9 +12,22 @@
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "custom": {
+            "fillOpacity": 12,
+            "lineWidth": 2
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Débit (tx/s)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#2563EB" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Lignes par lot" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#15803D" } }]
+          }
+        ]
       },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "id": 1,
@@ -35,9 +48,34 @@
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms"
+          "unit": "ms",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 2
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Latence alerte médiane (ms)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#2563EB" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Latence alerte p95 (ms)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#DC2626" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Spark (ms)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#B45309" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "PostgreSQL (ms)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#15803D" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Delta (ms)" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#6B7280" } }]
+          }
+        ]
       },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "id": 2,
@@ -58,7 +96,20 @@
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "#B45309" },
+          "custom": {
+            "fillOpacity": 14,
+            "lineWidth": 2
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#15803D", "value": null },
+              { "color": "#B45309", "value": 100 },
+              { "color": "#DC2626", "value": 500 }
+            ]
+          }
         },
         "overrides": []
       },
@@ -80,7 +131,16 @@
     {
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#15803D", "value": null },
+              { "color": "#B45309", "value": 1 },
+              { "color": "#DC2626", "value": 10 }
+            ]
+          }
+        },
         "overrides": []
       },
       "gridPos": { "h": 8, "w": 16, "x": 8, "y": 8 },
@@ -101,7 +161,16 @@
     {
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#15803D", "value": null },
+              { "color": "#B45309", "value": 1 },
+              { "color": "#DC2626", "value": 10 }
+            ]
+          }
+        },
         "overrides": []
       },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
@@ -122,7 +191,16 @@
     {
       "datasource": { "type": "postgres", "uid": "fraudlens-postgres-ds" },
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#15803D", "value": null },
+              { "color": "#B45309", "value": 1 },
+              { "color": "#DC2626", "value": 10 }
+            ]
+          }
+        },
         "overrides": []
       },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },

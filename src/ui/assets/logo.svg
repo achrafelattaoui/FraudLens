@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Logo FraudLens">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#EFF6FF" stroke="#DBEAFE" stroke-width="2"/>
+  <path d="M32 10 L50 17 V31 C50 43 42 51 32 55 C22 51 14 43 14 31 V17 Z" fill="#2563EB"/>
+  <circle cx="30" cy="30" r="8.5" fill="none" stroke="#FFFFFF" stroke-width="3"/>
+  <line x1="36.2" y1="36.2" x2="42.5" y2="42.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

@@ -525,19 +525,45 @@ def test_login_tabs_registration_and_registrations_page_rbac(monkeypatch):
     assert any("Approuver" in b.label for b in at_adm_reg.button)
 
 
-def test_ui_light_theme_and_styles_xss_escaping():
-    """Vérifie le thème clair et l'échappement HTML des composants visuels."""
+def test_theme_safety_no_external_urls_and_contrast():
+    """Échoue si unsafe_allow_html sort de theme.py, si une URL externe existe dans src/ui/, ou si le contraste < 4,5:1."""
+    import ast
+    import re
     from pathlib import Path
-    from src.ui.styles import badge_html
+    from src.ui.theme import COLORS, GLOBAL_CSS, LOGO_PATH, contrast_table
 
     cfg = Path(".streamlit/config.toml").read_text(encoding="utf-8")
     assert 'base = "light"' in cfg
-    assert 'backgroundColor = "#f8fafc"' in cfg
+    assert 'toolbarMode = "minimal"' in cfg
+    assert "gatherUsageStats = false" in cfg
+    assert COLORS["background"] == "#F7F8FA"
+    assert COLORS["surface"] == "#FFFFFF"
+    assert LOGO_PATH.exists() and "<svg" in LOGO_PATH.read_text(encoding="utf-8")
 
-    escaped = badge_html("bloquer simulé", "<script>alert(1)</script>")
-    assert "<script>" not in escaped
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in escaped
-    assert "fl-pill" in badge_html("ok")
+    # Vérifie que chaque couple texte/fond atteint au moins 4,5:1
+    for row in contrast_table():
+        assert row["conforme_aa"], f"Contraste insuffisant : {row}"
+
+    # Vérifie unsafe_allow_html : autorisé uniquement dans src/ui/theme.py (1 seul bloc CSS statique)
+    for py_file in Path("src/ui").rglob("*.py"):
+        src_text = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(src_text)
+        html_calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.keyword) and node.arg == "unsafe_allow_html"
+        ]
+        if py_file.name == "theme.py":
+            assert len(html_calls) == 1
+        else:
+            assert len(html_calls) == 0, f"unsafe_allow_html interdit dans {py_file}"
+
+        # Aucune URL externe (CDN, police distante, API externe) dans src/ui/
+        urls = re.findall(r"https?://[^\s\"'<>`]+", src_text)
+        for u in urls:
+            assert u.startswith(("http://127.0.0.1", "http://localhost")), f"URL externe interdite : {u}"
+
+    assert "http://" not in GLOBAL_CSS and "https://" not in GLOBAL_CSS
 
 
 def test_login_and_logout_hide_sidebar_menu(monkeypatch):
@@ -557,7 +583,6 @@ def test_login_and_logout_hide_sidebar_menu(monkeypatch):
 
     at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
     assert len(at.sidebar) == 0
-    assert any('section[data-testid="stSidebar"]' in str(m.value) for m in at.markdown)
 
     at.session_state["auth_token"] = "tok_adm"
     at.session_state["auth_user"] = {"analyst_id": 1, "login": "adm", "role": "admin", "must_change_password": False}
@@ -568,7 +593,6 @@ def test_login_and_logout_hide_sidebar_menu(monkeypatch):
 
     assert "auth_token" not in at.session_state
     assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
-    assert any('section[data-testid="stSidebar"]' in str(m.value) for m in at.markdown)
     at.run()
     assert len(at.sidebar) == 0
 
@@ -588,6 +612,40 @@ def test_login_split_screen_and_password_toggle_ux(monkeypatch):
     # Validation côté interface sur champs vides
     at.button[0].click().run()
     assert any("Veuillez renseigner" in e.value for e in at.error)
+
+
+def test_admin_benchmark_page_rbac_and_render(monkeypatch):
+    """La page Comparaison des modèles est réservée à l'admin et affiche filtres + SHAP."""
+    from streamlit.testing.v1 import AppTest
+
+    at_an = AppTest.from_string("from src.ui.app import page_admin_benchmark\npage_admin_benchmark()", default_timeout=15)
+    at_an.session_state["auth_token"] = "tok_an"
+    at_an.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+    at_an.run()
+    assert any("Accès refusé" in e.value for e in at_an.error)
+
+    def _mock_bench(method, path, **kwargs):
+        if path == "/admin/models/benchmark":
+            return {
+                "available": True,
+                "dataset": {"train_rows": 289352, "train_frauds": 223, "val_rows": 18949, "val_frauds": 75, "test_rows": 9830, "test_frauds": 117, "imbalance_ratio": 1296.54},
+                "models": [
+                    {"rank": 1, "model": "GBTClassifier (Spark MLlib)", "family": "Supervisé", "accuracy": 0.9998, "precision": 1.0, "recall": 0.9829, "f1_score": 0.9914, "roc_auc": 0.9926, "pr_auc": 0.9833, "fpr": 0.0, "fnr": 0.0171, "train_time_s": 63.8, "inference_time_ms": 1913.7},
+                    {"rank": 2, "model": "XGBoost (Optimisé)", "family": "Supervisé", "accuracy": 0.9993, "precision": 1.0, "recall": 0.9402, "f1_score": 0.9692, "roc_auc": 0.9920, "pr_auc": 0.9833, "fpr": 0.0, "fnr": 0.0598, "train_time_s": 6.8, "inference_time_ms": 11.0},
+                ],
+                "xgboost_optimization": {"best_params": {"max_depth": 3}, "optimal_f1_threshold_val": 0.999984, "precision90_threshold_val": 0.000173},
+                "shap_importance_xgb": [{"feature": "orig_emptied", "mean_abs_shap": 7.37}],
+            }
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_bench)
+    at_adm = AppTest.from_string("from src.ui.app import page_admin_benchmark\npage_admin_benchmark()", default_timeout=15)
+    at_adm.session_state["auth_token"] = "tok_adm"
+    at_adm.session_state["auth_user"] = {"analyst_id": 1, "login": "adm1", "role": "admin", "must_change_password": False}
+    at_adm.run()
+    assert any("Comparaison expérimentale des modèles" in h.value for h in at_adm.header)
+    assert len(at_adm.multiselect) == 1
+    assert len(at_adm.selectbox) == 1
 
 
 

@@ -18,22 +18,23 @@ from src.ui.client import (
     ApiSessionExpiredError,
     ensure_admin_role,
 )
-from src.ui.styles import (
-    hide_sidebar,
-    inject_global_styles,
-    inject_login_styles,
-    render_alert_banner,
-    render_brand_header,
+from src.ui.theme import (
+    LOGO_PATH,
+    alert_card,
+    factor_bars,
+    inject_theme,
     render_key_value_cards,
-    render_login_brand_panel,
     render_service_cards,
-    render_shap_contributions,
-    render_sidebar_user_card,
-    render_subtitle,
+    status_chip,
 )
 
-st.set_page_config(page_title="FraudLens", page_icon="🛡️", layout="wide", initial_sidebar_state="expanded")
-inject_global_styles()
+st.set_page_config(
+    page_title="FraudLens",
+    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+inject_theme()
 
 
 def _clear_session(message: Optional[str] = None) -> None:
@@ -143,17 +144,20 @@ def _call_auth(
 
 
 def _render_login_page() -> None:
-    hide_sidebar()
-    inject_login_styles()
     left_col, right_col = st.columns([1.05, 1.0], gap="large")
 
     with left_col:
-        render_login_brand_panel()
+        with st.container(border=True):
+            if LOGO_PATH.exists():
+                st.image(str(LOGO_PATH), width=56)
+            st.subheader("FraudLens")
+            st.caption("Détection et supervision des transactions financières")
+            st.markdown("**La confiance commence par une détection intelligente.**")
 
     with right_col:
         with st.container(border=True, key="fl_login_auth_card"):
             st.title("Bienvenue sur FraudLens")
-            render_subtitle("Connectez-vous à votre espace sécurisé.")
+            st.caption("Connectez-vous à votre espace sécurisé.")
             if st.session_state.get("auth_notice"):
                 st.warning(st.session_state.pop("auth_notice"))
 
@@ -266,12 +270,14 @@ def _render_login_page() -> None:
 
 
 def _render_force_password_change() -> None:
-    hide_sidebar()
-    inject_login_styles()
     user = st.session_state["auth_user"]
     left_col, right_col = st.columns([1.05, 1.0], gap="large")
     with left_col:
-        render_login_brand_panel()
+        with st.container(border=True):
+            if LOGO_PATH.exists():
+                st.image(str(LOGO_PATH), width=56)
+            st.subheader("FraudLens")
+            st.caption("Sécurité du compte")
     with right_col:
         with st.container(border=True, key="fl_login_auth_card"):
             st.title("Changement de mot de passe obligatoire")
@@ -306,7 +312,7 @@ def _render_auth_gate() -> None:
 # --- Pages Analyste ----------------------------------------------------------
 def page_analyst_alerts() -> None:
     st.header("Mes alertes")
-    render_subtitle("File priorisée des transactions à vérifier ou bloquer. Aucun identifiant client en clair n'est exposé.")
+    st.caption("File priorisée des transactions à vérifier ou bloquer. Aucun identifiant client en clair n'est exposé.")
     user = st.session_state["auth_user"]
 
     f_col1, f_col2 = st.columns([1, 2])
@@ -367,7 +373,7 @@ def page_analyst_alerts() -> None:
         return
 
     st.subheader(f"Détail de l'alerte #{detail['alert_id']} (transaction {detail['transaction_id']})")
-    render_alert_banner(detail)
+    alert_card(detail)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Score", f"{float(detail['score']):.4f}")
     c2.metric("Montant", f"{float(detail['amount']):,.2f} unités monétaires")
@@ -379,7 +385,7 @@ def page_analyst_alerts() -> None:
     if top_feats or detail.get("explanation_text"):
         st.markdown("**3 principaux facteurs de risque :**")
         if top_feats:
-            render_shap_contributions(top_feats)
+            factor_bars(top_feats)
         if detail.get("explanation_text"):
             st.info(detail["explanation_text"])
 
@@ -436,7 +442,7 @@ def page_analyst_alerts() -> None:
 
 def page_analyst_escalations() -> None:
     st.header("Mes signalements")
-    render_subtitle("Suivi des alertes confirmées ou escaladées vers l'équipe d'administration.")
+    st.caption("Suivi des alertes confirmées ou escaladées vers l'équipe d'administration.")
     data = _call_api("GET", "/escalations/mine")
     if not data:
         return
@@ -449,7 +455,7 @@ def page_analyst_escalations() -> None:
 
 def page_analyst_stats() -> None:
     st.header("Mes statistiques")
-    render_subtitle("Synthèse de votre activité personnelle de traitement des alertes.")
+    st.caption("Synthèse de votre activité personnelle de traitement des alertes.")
     stats = _call_api("GET", "/stats/me")
     if not stats:
         return
@@ -462,7 +468,7 @@ def page_analyst_stats() -> None:
 
 def page_analyst_history() -> None:
     st.header("Mon historique")
-    render_subtitle("Journal chronologique de vos actions sur les alertes.")
+    st.caption("Journal chronologique de vos actions sur les alertes.")
     data = _call_api("GET", "/history/me")
     if not data:
         return
@@ -486,7 +492,7 @@ def page_admin_dashboard() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord administrateur")
-    render_subtitle("Vue synthétique de la file d'alertes, des notifications et de la charge par analyste.")
+    st.caption("Vue synthétique de la file d'alertes, des notifications et de la charge par analyste.")
     stats = _call_cached_admin_api("/stats")
     notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
     if stats:
@@ -508,7 +514,7 @@ def page_admin_escalations() -> None:
     if not _guard_admin():
         return
     st.header("Fraudes signalées (boîte de réception)")
-    render_subtitle("Traitement des fraudes confirmées et des signalements manuels envoyés par les analystes.")
+    st.caption("Traitement des fraudes confirmées et des signalements manuels envoyés par les analystes.")
     data = _call_api("GET", "/admin/escalations")
     if not data:
         return
@@ -562,7 +568,7 @@ def page_admin_alerts() -> None:
     if not _guard_admin():
         return
     st.header("Toutes les alertes et réaffectation")
-    render_subtitle("Supervision globale de la file d'alertes et réattribution entre analystes actifs.")
+    st.caption("Supervision globale de la file d'alertes et réattribution entre analystes actifs.")
     data = _call_api("GET", "/alerts", params={"limit": 200})
     users_data = _call_api("GET", "/admin/users")
     if not data:
@@ -589,7 +595,7 @@ def page_admin_registrations() -> None:
     if not _guard_admin():
         return
     st.header("Demandes d'inscription (analystes)")
-    render_subtitle("Validation ou rejet des demandes de création de comptes analyste.")
+    st.caption("Validation ou rejet des demandes de création de comptes analyste.")
     _render_reauth_box("registrations")
 
     status_filter = st.selectbox("Statut", ["pending", "rejected", "active", "all"], key="reg_status_filter")
@@ -636,7 +642,7 @@ def page_admin_users() -> None:
     if not _guard_admin():
         return
     st.header("Gestion des utilisateurs")
-    render_subtitle(
+    st.caption(
         "Maximum 3 administrateurs actifs ; le dernier administrateur actif est protégé et aucune auto-élévation n'est autorisée."
     )
     _render_reauth_box("users")
@@ -721,7 +727,7 @@ def page_admin_audit() -> None:
     if not _guard_admin():
         return
     st.header("Journaux d'audit et d'accès RGPD")
-    render_subtitle("Traçabilité immuable des transitions d'alertes et des accès aux ressources sensibles.")
+    st.caption("Traçabilité immuable des transitions d'alertes et des accès aux ressources sensibles.")
     t1, t2 = st.tabs(["Journal d'audit alertes (alert_events)", "Journal d'accès RGPD (access_log)"])
     with t1:
         ev = _call_api("GET", "/audit/alert-events")
@@ -737,7 +743,7 @@ def page_admin_settings() -> None:
     if not _guard_admin():
         return
     st.header("Seuils et capacité de l'équipe")
-    render_subtitle("Calibrage opérationnel des seuils de décision sans effet rétroactif sur les alertes passées.")
+    st.caption("Calibrage opérationnel des seuils de décision sans effet rétroactif sur les alertes passées.")
     _render_reauth_box("settings")
     cur = _call_api("GET", "/admin/settings")
     active = (cur or {}).get("active_settings") or {}
@@ -801,7 +807,7 @@ def page_admin_model() -> None:
     if not _guard_admin():
         return
     st.header("Modèle en production")
-    render_subtitle("Modèle unique verrouillé automatiquement sur la meilleure performance de validation (lecture seule).")
+    st.caption("Modèle unique verrouillé automatiquement sur la meilleure performance de validation (lecture seule).")
     info = _call_api("GET", "/model/info")
     if not info:
         return
@@ -855,11 +861,82 @@ def page_admin_model() -> None:
         )
 
 
+def page_admin_benchmark() -> None:
+    if not _guard_admin():
+        return
+    st.header("Comparaison expérimentale des modèles")
+    st.caption(
+        "Benchmark sur le même découpage temporel (train <= 400, validation 401..550, test > 550) "
+        "avec les 13 variables officielles et optimisation XGBoost."
+    )
+    data = _call_api("GET", "/admin/models/benchmark")
+    if not data or not data.get("available"):
+        st.info("Aucun benchmark généré. Exécutez `python -m src.models.benchmark_study`.")
+        return
+
+    models_rows = data.get("models") or []
+    df_all = pd.DataFrame(models_rows)
+    if df_all.empty:
+        st.info("Aucune métrique disponible.")
+        return
+
+    ds = data.get("dataset") or {}
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Train (<= 400)", f"{int(ds.get('train_rows', 0)):,}", delta=f"{int(ds.get('train_frauds', 0))} fraudes", delta_color="off")
+    k2.metric("Validation (401..550)", f"{int(ds.get('val_rows', 0)):,}", delta=f"{int(ds.get('val_frauds', 0))} fraudes", delta_color="off")
+    k3.metric("Test (> 550)", f"{int(ds.get('test_rows', 0)):,}", delta=f"{int(ds.get('test_frauds', 0))} fraudes", delta_color="off")
+    k4.metric("Déséquilibre", f"1 : {ds.get('imbalance_ratio', '—')}", delta="Négatifs / Fraudes", delta_color="off")
+
+    f1, f2 = st.columns([2, 1])
+    selected_models = f1.multiselect(
+        "Filtrer les modèles",
+        options=df_all["model"].tolist(),
+        default=df_all["model"].tolist(),
+        key="bench_models_filter",
+    )
+    metric_choice = f2.selectbox(
+        "Métrique du graphique",
+        ["pr_auc", "roc_auc", "f1_score", "precision", "recall", "accuracy", "fpr", "fnr", "train_time_s", "inference_time_ms"],
+        key="bench_metric_filter",
+    )
+
+    df_view = df_all[df_all["model"].isin(selected_models)] if selected_models else df_all
+    st.subheader("Tableau comparatif (jeu de Test)")
+    cols_show = [
+        "rank", "model", "family", "accuracy", "precision", "recall",
+        "f1_score", "roc_auc", "pr_auc", "fpr", "fnr", "train_time_s", "inference_time_ms",
+    ]
+    st.dataframe(df_view[[c for c in cols_show if c in df_view.columns]], use_container_width=True, hide_index=True)
+
+    with st.container(border=True):
+        st.subheader(f"Comparaison dynamique : {metric_choice}")
+        if not df_view.empty and metric_choice in df_view.columns:
+            st.bar_chart(df_view.set_index("model")[metric_choice], color="#2563EB")
+
+    opt = data.get("xgboost_optimization") or {}
+    best_p = opt.get("best_params") or {}
+    st.subheader("Modèle retenu & optimisation XGBoost")
+    render_key_value_cards([
+        ("Modèle de production", "XGBoost (@production)", "Inférence ~11 ms sur 9 830 tx + TreeSHAP exact"),
+        ("Seuil F1 optimal (val)", f"{float(opt.get('optimal_f1_threshold_val', 0.0)):.6f}", "Précision test 100 %, Rappel 94,02 %"),
+        ("Seuil précision >= 90 %", f"{float(opt.get('precision90_threshold_val', 0.0)):.6f}", "Compromis rappel élevé"),
+    ])
+    if best_p:
+        with st.expander("Hyperparamètres XGBoost optimisés"):
+            st.json(opt)
+
+    shap_rows = data.get("shap_importance_xgb") or []
+    if shap_rows:
+        st.subheader("Explications TreeSHAP globales (XGBoost)")
+        shap_df = pd.DataFrame(shap_rows)
+        st.bar_chart(shap_df.set_index("feature")["mean_abs_shap"], color="#2563EB")
+
+
 def page_admin_drift() -> None:
     if not _guard_admin():
         return
     st.header("Surveillance du modèle (dérive & performance)")
-    render_subtitle("Suivi Evidently de la dérive des variables/scores et évolution journalière de la performance.")
+    st.caption("Suivi Evidently de la dérive des variables/scores et évolution journalière de la performance.")
     st.info(
         "La dérive des données (changement de distribution des variables ou des scores) "
         "n'est pas la dérive de performance (baisse du rappel ou de la précision) : "
@@ -908,7 +985,7 @@ def page_admin_try() -> None:
     if not _guard_admin():
         return
     st.header("Banc d'essai (simulation sans écriture)")
-    render_subtitle("Testez le scoring et l'explicabilité TreeSHAP en direct sans écrire dans la base ni le lac de données.")
+    st.caption("Testez le scoring et l'explicabilité TreeSHAP en direct sans écrire dans la base ni le lac de données.")
     scenario_name = st.selectbox("Scénario prédéfini (modifiable)", list(BANC_ESSAI_SCENARIOS.keys()))
     sc = BANC_ESSAI_SCENARIOS[scenario_name]
 
@@ -948,14 +1025,14 @@ def page_admin_try() -> None:
                 st.info(res["explanation_text"])
             top_feats = (res.get("explanation") or {}).get("top_features") or []
             if top_feats:
-                render_shap_contributions(top_feats)
+                factor_bars(top_feats)
 
 
 def page_admin_bi() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord métier (BI)")
-    render_subtitle(
+    st.caption(
         "Équivalent intégré à Apache Superset sur le schéma PostgreSQL 'mart'. "
         "Les totaux globaux utilisent les agrégats complets ; le détail factuel porte sur un échantillon de 10 000 transactions (en unités monétaires)."
     )
@@ -1035,7 +1112,7 @@ def page_admin_catalog() -> None:
     if not _guard_admin():
         return
     st.header("Catalogue des données")
-    render_subtitle("Inventaire et lignage des tables Delta Lake et PostgreSQL.")
+    st.caption("Inventaire et lignage des tables Delta Lake et PostgreSQL.")
     st.caption(
         "OpenMetadata n'est pas déployé dans cet environnement : catalogue léger généré automatiquement "
         "depuis Delta Lake, PostgreSQL et docs/data_dictionary.md."
@@ -1083,7 +1160,7 @@ def page_admin_governance() -> None:
     if not _guard_admin():
         return
     st.header("Gouvernance RGPD")
-    render_subtitle("Politique de rétention des couches Delta Lake, effacement pseudonymisé et journaux de conformité.")
+    st.caption("Politique de rétention des couches Delta Lake, effacement pseudonymisé et journaux de conformité.")
     _render_reauth_box("governance")
     data = _call_api("GET", "/admin/governance", params={"limit": 100})
     if not data:
@@ -1155,7 +1232,7 @@ def page_admin_system_status() -> None:
     if not _guard_admin():
         return
     st.header("État du système")
-    render_subtitle("Santé en direct des microservices, voie rapide, modèle actif, dérive et exécutions batch.")
+    st.caption("Santé en direct des microservices, voie rapide, modèle actif, dérive et exécutions batch.")
     data = _call_api("GET", "/admin/system-status")
     if not data:
         return
@@ -1237,7 +1314,7 @@ def page_admin_system_status() -> None:
 
 def page_account() -> None:
     st.header("Mon compte")
-    render_subtitle("Informations personnelles, sécurité du mot de passe et gestion de session.")
+    st.caption("Informations personnelles, sécurité du mot de passe et gestion de session.")
     user = st.session_state["auth_user"]
     me_info = _call_auth("GET", "/auth/me") or user
     render_key_value_cards([
@@ -1281,8 +1358,8 @@ def main() -> None:
         return
 
     with st.sidebar:
-        render_brand_header("Supervision fraude")
-        render_sidebar_user_card(user["login"], user["role"])
+        st.markdown(f"**{user['login']}**")
+        status_chip(user["role"])
         if user["role"] == "admin":
             notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
             unread = notifs.get("unread_count", 0) if notifs else 0
@@ -1304,6 +1381,7 @@ def main() -> None:
             ],
             "Modèle & ML": [
                 st.Page(page_admin_model, title="Modèle", url_path="admin-model", icon=":material/model_training:"),
+                st.Page(page_admin_benchmark, title="Comparaison des modèles", url_path="admin-benchmark", icon=":material/compare:"),
                 st.Page(page_admin_settings, title="Seuils et capacité", url_path="admin-settings", icon=":material/tune:"),
                 st.Page(page_admin_drift, title="Surveillance du modèle", url_path="admin-drift", icon=":material/monitoring:"),
                 st.Page(page_admin_try, title="Banc d'essai", url_path="admin-try", icon=":material/science:"),

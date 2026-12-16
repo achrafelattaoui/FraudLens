@@ -128,6 +128,7 @@ def test_analyst_receives_403_on_all_admin_routes(api_env):
         ("POST", "/admin/governance/retention", {"apply": False}),
         ("POST", "/admin/governance/erase", {"customer_id": "C123456"}),
         ("GET", "/admin/system-status", None),
+        ("GET", "/admin/models/benchmark", None),
         (
             "POST",
             "/model/try",
@@ -605,5 +606,13 @@ def test_default_system_probe_and_governance_admin(monkeypatch, migrated_conn):
     r_gov = client.get("/admin/governance", headers=h)
     assert r_gov.status_code == 200
     assert "access_log" in r_gov.json()
+
+    r_bench = client.get("/admin/models/benchmark", headers=h)
+    assert r_bench.status_code == 200
+    assert "models" in r_bench.json()
+
+    service.create_user(migrated_conn, login="an_bench_blk", password="RootStrongPassPhrase!2026#9", role="analyst")
+    tok_an = _login(client, "an_bench_blk", "RootStrongPassPhrase!2026#9", "analyst").json()["access_token"]
+    assert client.get("/admin/models/benchmark", headers={"Authorization": f"Bearer {tok_an}"}).status_code == 403
 
 
