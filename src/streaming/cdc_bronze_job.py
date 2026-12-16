@@ -381,6 +381,25 @@ def process_cdc_microbatch(
     logger.info("Micro-lot CDC %d traité (%d événements) : %s", batch_id, len(events), res["summary"])
 
 
+def _ensure_cdc_topics(bootstrap_servers: str, topics: Sequence[str]) -> None:
+    """Crée idempotemment les topics CDC manquants (tables initialement vides)."""
+    from confluent_kafka.admin import AdminClient, NewTopic
+
+    admin = AdminClient({"bootstrap.servers": bootstrap_servers})
+    existing = set(admin.list_topics(timeout=10.0).topics.keys())
+    missing = [NewTopic(t, num_partitions=1, replication_factor=1) for t in topics if t not in existing]
+    if not missing:
+        return
+    futures = admin.create_topics(missing)
+    for topic, fut in futures.items():
+        try:
+            fut.result(timeout=10.0)
+            logger.info("Topic CDC pré-créé (table initialement vide) : %s", topic)
+        except Exception as exc:
+            if "TOPIC_ALREADY_EXISTS" not in str(exc):
+                logger.warning("Impossible de créer le topic CDC %s : %s", topic, exc)
+
+
 def run_cdc_streaming(
     *,
     bootstrap_servers: str,
@@ -393,8 +412,9 @@ def run_cdc_streaming(
     starting_offsets: str = "earliest",
 ) -> None:
     """Démarre la consommation CDC Debezium -> Delta Bronze CDC -> Data Mart applicatif."""
-    spark = get_spark(app_name="FraudLens-CDC-Bronze", shuffle_partitions=4)
     topics = [f"{topic_prefix}.public.{tbl}" for tbl in CDC_TABLE_MAP]
+    _ensure_cdc_topics(bootstrap_servers, topics)
+    spark = get_spark(app_name="FraudLens-CDC-Bronze", shuffle_partitions=4)
     topics_csv = ",".join(topics)
     logger.info("Lecture CDC Kafka (%s) : %s", bootstrap_servers, topics_csv)
 

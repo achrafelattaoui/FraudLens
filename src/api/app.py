@@ -760,7 +760,7 @@ def create_app(
         from src.governance.retention import load_retention_policy
 
         events = service.list_governance_events(conn, limit=limit)
-        access_events = service.list_access_log(conn, limit=limit)
+        access_events = service.list_access_logs(conn, limit=limit)
         policy = load_retention_policy()
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_governance", resource="admin:governance", result="autorisé")
         return {
@@ -836,9 +836,9 @@ def create_app(
         # 1. Kafka
         bs = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "127.0.0.1:9092")
         try:
-            from confluent_kafka import AdminClient
+            from confluent_kafka.admin import AdminClient
 
-            md = AdminClient({"bootstrap.servers": bs}).list_topics(timeout=1.5)
+            md = AdminClient({"bootstrap.servers": bs}).list_topics(timeout=3.0)
             probes.append({"service": "Kafka", "status": "ok", "detail": f"{len(md.topics)} topic(s) ({bs})"})
         except Exception as exc:
             probes.append({"service": "Kafka", "status": "indisponible", "detail": f"{type(exc).__name__}"})
@@ -868,7 +868,7 @@ def create_app(
         ]
         for label, url in http_targets:
             try:
-                r = requests.get(url, timeout=1.5)
+                r = requests.get(url, timeout=3.0)
                 if r.status_code < 400:
                     probes.append({"service": label, "status": "ok", "detail": f"HTTP {r.status_code}"})
                 else:

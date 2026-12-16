@@ -553,3 +553,57 @@ def test_api_reauth_required_for_sensitive_routes(api_env):
     r_set = client.post("/admin/settings", headers=h, json={"low_threshold": 0.90, "high_threshold": 0.99, "reason": "avec reauth"})
     assert r_set.status_code == 200
 
+
+def test_default_system_probe_and_governance_admin(monkeypatch, migrated_conn):
+    """Vérifie la sonde Kafka réelle (confluent_kafka.admin.AdminClient) et GET /admin/governance."""
+    import types
+    import requests
+    import confluent_kafka.admin as ck_admin
+
+    class _FakeAdmin:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+        def list_topics(self, timeout=3.0):
+            return types.SimpleNamespace(topics={"transactions_live": None, "fraudlens_cdc.public.alerts": None})
+
+    monkeypatch.setenv("JWT_SECRET", "test_only_jwt_secret_key_9f8e7d6c5b4a3210")
+    monkeypatch.setattr(ck_admin, "AdminClient", _FakeAdmin)
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda url, timeout=3.0: types.SimpleNamespace(status_code=200),
+    )
+
+    app = create_app(
+        conn_factory=lambda: migrated_conn,
+        model_info_fn=lambda conn: {
+            "model_name": "fraudlens-detector",
+            "model_alias": "production",
+            "model_version": "3",
+            "algo": "xgboost",
+            "low_threshold": 0.000403,
+            "high_threshold": 0.800526,
+            "settings_version": 2,
+        },
+    )
+    client = TestClient(app)
+    client.auth_client = TestClient(create_auth_app(conn_factory=lambda: migrated_conn))
+
+    service.create_user(migrated_conn, login="adm_probe", password="RootStrongPassPhrase!2026#9", role="admin")
+    tok = _login(client, "adm_probe", "RootStrongPassPhrase!2026#9", "admin").json()["access_token"]
+    h = {"Authorization": f"Bearer {tok}"}
+
+    r_sys = client.get("/admin/system-status", headers=h)
+    assert r_sys.status_code == 200
+    services = {s["service"]: s for s in r_sys.json()["services"]}
+    assert services["Kafka"]["status"] == "ok"
+    assert "2 topic(s)" in services["Kafka"]["detail"]
+    assert services["Debezium Connect"]["status"] == "ok"
+    assert services["Auth"]["status"] == "ok"
+
+    r_gov = client.get("/admin/governance", headers=h)
+    assert r_gov.status_code == 200
+    assert "access_log" in r_gov.json()
+
+

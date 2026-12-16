@@ -139,10 +139,10 @@ services:
       - fraudlens-net
     healthcheck:
       test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1 || exit 1" ]
-      interval: 10s
-      timeout: 5s
+      interval: 30s
+      timeout: 15s
       retries: 10
-      start_period: 20s
+      start_period: 30s
 
   postgres:
     image: postgres:16-alpine
@@ -284,10 +284,10 @@ services:
       - fraudlens-net
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://localhost:8083/connectors >/dev/null || exit 1" ]
-      interval: 10s
-      timeout: 5s
+      interval: 15s
+      timeout: 10s
       retries: 15
-      start_period: 30s
+      start_period: 60s
     restart: unless-stopped
 
   grafana:
