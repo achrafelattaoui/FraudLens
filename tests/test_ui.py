@@ -832,6 +832,67 @@ def test_login_css_dimensions_and_responsive_rules():
     assert "https://" not in GLOBAL_CSS
 
 
+def test_altair_charts_render_cleanly():
+    """Vérifie le rendu sans exception des 6 graphiques Altair et l'absence de HTML/URL externe."""
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    charts_src = Path("src/ui/charts.py").read_text(encoding="utf-8")
+    assert "unsafe_allow_html" not in charts_src
+    assert "http://" not in charts_src
+    assert "https://" not in charts_src
+
+    script = """
+import pandas as pd
+from src.ui.charts import (
+    render_alerts_by_day_chart,
+    render_analyst_workload_chart,
+    render_escalation_funnel_chart,
+    render_fraud_rate_by_type_chart,
+    render_precision_recall_chart,
+    render_shap_importance_chart,
+)
+
+# Cas vides
+render_fraud_rate_by_type_chart(pd.DataFrame())
+render_shap_importance_chart([])
+render_precision_recall_chart(pd.DataFrame())
+render_alerts_by_day_chart([])
+render_escalation_funnel_chart([])
+render_analyst_workload_chart([])
+
+# Cas nominaux
+render_fraud_rate_by_type_chart(pd.DataFrame([
+    {"type": "TRANSFER", "fraud_rate": 0.012, "tx_count": 500, "fraud_count": 6},
+    {"type": "CASH_OUT", "fraud_rate": 0.008, "tx_count": 800, "fraud_count": 6},
+    {"type": "PAYMENT", "fraud_rate": 0.0, "tx_count": 1200, "fraud_count": 0},
+]))
+render_shap_importance_chart([
+    {"feature": "amount", "mean_abs_shap": 1.42},
+    {"feature": "oldbalanceOrg", "mean_abs_shap": 0.88},
+])
+render_precision_recall_chart(pd.DataFrame([
+    {"day_index": 1, "precision": 1.0, "recall": 0.95},
+    {"day_index": 2, "precision": 0.98, "recall": 0.97},
+]))
+render_alerts_by_day_chart([
+    {"day": "2026-12-16", "decision": "bloquer simulé", "count": 5},
+    {"day": "2026-12-16", "decision": "vérifier", "count": 4},
+])
+render_escalation_funnel_chart([
+    {"status": "reçue", "count": 3},
+    {"status": "en_traitement", "count": 2},
+    {"status": "traitée", "count": 4},
+])
+render_analyst_workload_chart([
+    {"analyst": "youssef.elamrani", "total_assigned": 5, "confirmed": 4, "rejected": 1, "avg_handling_minutes": 3.2},
+])
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert len(at.exception) == 0
+
+
+
 
 
 

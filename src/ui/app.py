@@ -21,6 +21,14 @@ from src.ui.client import (
     ensure_admin_role,
     ensure_analyst_role,
 )
+from src.ui.charts import (
+    render_alerts_by_day_chart,
+    render_analyst_workload_chart,
+    render_escalation_funnel_chart,
+    render_fraud_rate_by_type_chart,
+    render_precision_recall_chart,
+    render_shap_importance_chart,
+)
 from src.ui.theme import (
     LOGO_PATH,
     alert_card,
@@ -604,7 +612,7 @@ def page_analyst_dashboard() -> None:
     if not f_type.empty:
         with st.container(border=True):
             st.subheader("Taux de fraude par type d'opération")
-            st.bar_chart(f_type.set_index("type")["fraud_rate"], color="#2563EB")
+            render_fraud_rate_by_type_chart(f_type)
 
 
 def page_analyst_models() -> None:
@@ -637,9 +645,9 @@ def page_analyst_models() -> None:
 
     shap_rows = bench.get("shap_importance_xgb") or []
     if shap_rows:
-        st.subheader("Visualisation SHAP globale (XGBoost)")
-        shap_df = pd.DataFrame(shap_rows)
-        st.bar_chart(shap_df.set_index("feature")["mean_abs_shap"], color="#2563EB")
+        with st.container(border=True):
+            st.subheader("Visualisation SHAP globale (XGBoost)")
+            render_shap_importance_chart(shap_rows)
 
     fig_files = [
         p for p in (bench.get("figures") or [])
@@ -734,7 +742,7 @@ def page_analyst_bi() -> None:
         with c1:
             with st.container(border=True):
                 st.subheader("Taux de fraude par type")
-                st.bar_chart(f_view.set_index("type")["fraud_rate"], color="#2563EB")
+                render_fraud_rate_by_type_chart(f_view)
         with c2:
             with st.container(border=True):
                 st.subheader("Agrégats complets & export Power BI")
@@ -750,7 +758,7 @@ def page_analyst_bi() -> None:
     if not perf.empty:
         with st.container(border=True):
             st.subheader("Évolution de la précision et du rappel (étiquettes simulées)")
-            st.line_chart(perf.set_index("day_index")[["precision", "recall"]])
+            render_precision_recall_chart(perf)
             st.dataframe(perf, use_container_width=True, hide_index=True)
 
 
@@ -806,22 +814,22 @@ def page_admin_dashboard() -> None:
         with col_l:
             by_day = dash.get("alerts_by_day_decision") or []
             if by_day:
-                st.markdown("**Volume quotidien des alertes par niveau de risque**")
-                df_day = pd.DataFrame(by_day).pivot_table(
-                    index="day", columns="decision", values="count", aggfunc="sum", fill_value=0
-                )
-                st.bar_chart(df_day)
+                with st.container(border=True):
+                    st.markdown("**Volume quotidien des alertes par niveau de risque**")
+                    render_alerts_by_day_chart(by_day)
         with col_r:
             funnel = dash.get("escalation_funnel") or []
             if funnel:
-                st.markdown("**Entonnoir de traitement des signalements**")
-                df_fun = pd.DataFrame(funnel).set_index("status")[["count"]]
-                st.bar_chart(df_fun)
+                with st.container(border=True):
+                    st.markdown("**Entonnoir de traitement des signalements**")
+                    render_escalation_funnel_chart(funnel)
 
         workload = dash.get("analyst_workload") or []
         if workload:
-            st.markdown("**Charge et délai moyen de traitement par analyste**")
-            st.dataframe(pd.DataFrame(workload), use_container_width=True, hide_index=True)
+            with st.container(border=True):
+                st.markdown("**Charge et délai moyen de traitement par analyste**")
+                render_analyst_workload_chart(workload)
+                st.dataframe(pd.DataFrame(workload), use_container_width=True, hide_index=True)
 
         m_col, d_col = st.columns(2)
         with m_col:
@@ -1358,9 +1366,9 @@ def page_admin_benchmark() -> None:
 
     shap_rows = data.get("shap_importance_xgb") or []
     if shap_rows:
-        st.subheader("Explications TreeSHAP globales (XGBoost)")
-        shap_df = pd.DataFrame(shap_rows)
-        st.bar_chart(shap_df.set_index("feature")["mean_abs_shap"], color="#2563EB")
+        with st.container(border=True):
+            st.subheader("Explications TreeSHAP globales (XGBoost)")
+            render_shap_importance_chart(shap_rows)
 
 
 def page_admin_drift() -> None:
@@ -1404,9 +1412,7 @@ def page_admin_drift() -> None:
         st.caption(f"Source des étiquettes : {(perf_data or {}).get('labels_note', 'étiquettes simulées')}")
         if perf_rows:
             perf_df = pd.DataFrame(perf_rows)
-            cols_chart = [c for c in ("recall", "precision") if c in perf_df.columns]
-            if cols_chart and "day_index" in perf_df.columns:
-                st.line_chart(perf_df.set_index("day_index")[cols_chart])
+            render_precision_recall_chart(perf_df)
             st.dataframe(perf_df, use_container_width=True, hide_index=True)
         else:
             st.info("Aucune métrique journalière disponible.")
@@ -1484,7 +1490,7 @@ def page_admin_bi() -> None:
             st.subheader("Taux de fraude et montants exposés par type (agrégats complets)")
             f_type = pd.DataFrame(data.get("fraud_by_type") or [])
             if not f_type.empty:
-                st.bar_chart(f_type.set_index("type")["fraud_rate"], color="#2563eb")
+                render_fraud_rate_by_type_chart(f_type)
                 st.dataframe(f_type, use_container_width=True, hide_index=True)
             else:
                 st.info("Exportez le mart vers PostgreSQL (`python -m src.mart.export_mart_to_postgres`).")
@@ -1523,7 +1529,7 @@ def page_admin_bi() -> None:
         st.subheader("Performance par jour (étiquettes simulées)")
         perf = pd.DataFrame(data.get("model_performance") or [])
         if not perf.empty:
-            st.line_chart(perf.set_index("day_index")[["precision", "recall"]])
+            render_precision_recall_chart(perf)
             st.dataframe(perf, use_container_width=True, hide_index=True)
         else:
             st.info("Aucune métrique journalière disponible.")
