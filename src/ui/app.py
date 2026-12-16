@@ -21,9 +21,11 @@ from src.ui.client import (
 from src.ui.styles import (
     hide_sidebar,
     inject_global_styles,
+    inject_login_styles,
     render_alert_banner,
     render_brand_header,
     render_key_value_cards,
+    render_login_brand_panel,
     render_service_cards,
     render_shap_contributions,
     render_sidebar_user_card,
@@ -142,113 +144,163 @@ def _call_auth(
 
 def _render_login_page() -> None:
     hide_sidebar()
-    _, center, _ = st.columns([1, 2.2, 1])
-    with center:
-        render_brand_header("Détection et supervision des transactions financières")
-        st.title("FraudLens — Connexion")
-        render_subtitle("Authentification sécurisée par rôle. Votre session reste strictement isolée.")
-        if st.session_state.get("auth_notice"):
-            st.warning(st.session_state.pop("auth_notice"))
+    inject_login_styles()
+    left_col, right_col = st.columns([1.05, 1.0], gap="large")
 
-        tab_an, tab_adm = st.tabs(["Espace analyste", "Espace administrateur"])
+    with left_col:
+        render_login_brand_panel()
 
-        with tab_an:
-            with st.form("login_form"):
-                login = st.text_input("Identifiant", key="login_analyst", placeholder="ex. analyste1")
-                password = st.text_input("Mot de passe", type="password", key="pw_analyst", placeholder="••••••••••••")
-                submitted = st.form_submit_button("Se connecter", type="primary", use_container_width=True)
+    with right_col:
+        with st.container(border=True, key="fl_login_auth_card"):
+            st.title("Bienvenue sur FraudLens")
+            render_subtitle("Connectez-vous à votre espace sécurisé.")
+            if st.session_state.get("auth_notice"):
+                st.warning(st.session_state.pop("auth_notice"))
 
-            if submitted:
-                try:
-                    data = ui_client.api_request(
-                        "POST",
-                        "/auth/login",
-                        json_body={"login": login, "password": password, "actor_type": "analyst"},
-                        base_url=ui_client.get_auth_base_url(),
+            tab_an, tab_adm = st.tabs(["Espace analyste", "Espace administrateur"])
+
+            with tab_an:
+                show_pw_an = st.session_state.get("show_pw_analyst", False)
+                with st.form("login_form"):
+                    login = st.text_input("Identifiant", key="login_analyst", placeholder="Votre identifiant")
+                    password = st.text_input(
+                        "Mot de passe",
+                        type="default" if show_pw_an else "password",
+                        key="pw_analyst",
+                        placeholder="Saisissez votre mot de passe",
                     )
-                    st.session_state["auth_token"] = data["access_token"]
-                    st.session_state["auth_user"] = data["user"]
-                    st.rerun()
-                except Exception as exc:
-                    st.error(str(exc))
+                    submitted = st.form_submit_button("Se connecter", type="primary", use_container_width=True)
+                st.toggle("Afficher le mot de passe", key="show_pw_analyst")
 
-            with st.expander("Demander un compte"):
-                st.caption(
-                    "Politique mot de passe : 12 caractères minimum, aucun mot de passe courant, "
-                    "ne doit pas contenir votre identifiant."
-                )
-                st.warning("Avertissement : aucune donnée personnelle sensible ne doit être saisie dans la note.")
-                with st.form("register_analyst_form"):
-                    reg_login = st.text_input("Identifiant souhaité (3 à 32 car.)", key="reg_login")
-                    reg_name = st.text_input("Nom affiché", key="reg_name")
-                    reg_pw = st.text_input("Mot de passe (12 car. min.)", type="password", key="reg_pw")
-                    reg_pw2 = st.text_input("Confirmation du mot de passe", type="password", key="reg_pw2")
-                    reg_note = st.text_area("Note facultative (équipe / contexte, max 200 car.)", max_chars=200, key="reg_note")
-                    reg_submit = st.form_submit_button("Envoyer la demande", use_container_width=True)
-                if reg_submit:
-                    if reg_pw != reg_pw2:
-                        st.error("Les deux mots de passe ne correspondent pas.")
+                if submitted:
+                    if not login.strip() or not password:
+                        st.error("Veuillez renseigner votre identifiant et votre mot de passe.")
                     else:
-                        try:
-                            res = ui_client.api_request(
-                                "POST",
-                                "/auth/register",
-                                json_body={
-                                    "login": reg_login,
-                                    "display_name": reg_name,
-                                    "password": reg_pw,
-                                    "registration_note": reg_note or None,
-                                },
-                                base_url=ui_client.get_auth_base_url(),
-                            )
-                            st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
-                        except Exception as exc:
-                            st.error(str(exc))
+                        login_ok = False
+                        with st.spinner("Connexion sécurisée en cours..."):
+                            try:
+                                data = ui_client.api_request(
+                                    "POST",
+                                    "/auth/login",
+                                    json_body={"login": login, "password": password, "actor_type": "analyst"},
+                                    base_url=ui_client.get_auth_base_url(),
+                                )
+                                st.session_state["auth_token"] = data["access_token"]
+                                st.session_state["auth_user"] = data["user"]
+                                login_ok = True
+                            except Exception as exc:
+                                st.error(str(exc))
+                        if login_ok:
+                            st.rerun()
 
-        with tab_adm:
-            with st.form("login_form_admin"):
-                adm_login = st.text_input("Identifiant administrateur", key="login_admin", placeholder="ex. admin")
-                adm_password = st.text_input("Mot de passe", type="password", key="pw_admin", placeholder="••••••••••••")
-                adm_submitted = st.form_submit_button("Se connecter (administrateur)", type="primary", use_container_width=True)
-
-            if adm_submitted:
-                try:
-                    data = ui_client.api_request(
-                        "POST",
-                        "/auth/login",
-                        json_body={"login": adm_login, "password": adm_password, "actor_type": "admin"},
-                        base_url=ui_client.get_auth_base_url(),
+                with st.expander("Demander un compte"):
+                    st.caption(
+                        "Politique mot de passe : 12 caractères minimum, aucun mot de passe courant, "
+                        "ne doit pas contenir votre identifiant."
                     )
-                    st.session_state["auth_token"] = data["access_token"]
-                    st.session_state["auth_user"] = data["user"]
-                    st.rerun()
-                except Exception as exc:
-                    st.error(str(exc))
+                    st.warning("Avertissement : aucune donnée personnelle sensible ne doit être saisie dans la note.")
+                    with st.form("register_analyst_form"):
+                        reg_login = st.text_input("Identifiant souhaité (3 à 32 car.)", key="reg_login")
+                        reg_name = st.text_input("Nom affiché", key="reg_name")
+                        reg_pw = st.text_input("Mot de passe (12 car. min.)", type="password", key="reg_pw")
+                        reg_pw2 = st.text_input("Confirmation du mot de passe", type="password", key="reg_pw2")
+                        reg_note = st.text_area("Note facultative (équipe / contexte, max 200 car.)", max_chars=200, key="reg_note")
+                        reg_submit = st.form_submit_button("Envoyer la demande", use_container_width=True)
+                    if reg_submit:
+                        if reg_pw != reg_pw2:
+                            st.error("Les deux mots de passe ne correspondent pas.")
+                        else:
+                            try:
+                                res = ui_client.api_request(
+                                    "POST",
+                                    "/auth/register",
+                                    json_body={
+                                        "login": reg_login,
+                                        "display_name": reg_name,
+                                        "password": reg_pw,
+                                        "registration_note": reg_note or None,
+                                    },
+                                    base_url=ui_client.get_auth_base_url(),
+                                )
+                                st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
+                            except Exception as exc:
+                                st.error(str(exc))
+
+            with tab_adm:
+                show_pw_adm = st.session_state.get("show_pw_admin", False)
+                with st.form("login_form_admin"):
+                    adm_login = st.text_input("Identifiant administrateur", key="login_admin", placeholder="Identifiant administrateur")
+                    adm_password = st.text_input(
+                        "Mot de passe",
+                        type="default" if show_pw_adm else "password",
+                        key="pw_admin",
+                        placeholder="Saisissez votre mot de passe",
+                    )
+                    adm_submitted = st.form_submit_button(
+                        "Se connecter (administrateur)",
+                        type="primary",
+                        use_container_width=True,
+                    )
+                st.toggle("Afficher le mot de passe", key="show_pw_admin")
+
+                if adm_submitted:
+                    if not adm_login.strip() or not adm_password:
+                        st.error("Veuillez renseigner votre identifiant et votre mot de passe.")
+                    else:
+                        adm_ok = False
+                        with st.spinner("Vérification administrateur en cours..."):
+                            try:
+                                data = ui_client.api_request(
+                                    "POST",
+                                    "/auth/login",
+                                    json_body={"login": adm_login, "password": adm_password, "actor_type": "admin"},
+                                    base_url=ui_client.get_auth_base_url(),
+                                )
+                                st.session_state["auth_token"] = data["access_token"]
+                                st.session_state["auth_user"] = data["user"]
+                                adm_ok = True
+                            except Exception as exc:
+                                st.error(str(exc))
+                        if adm_ok:
+                            st.rerun()
 
 
 def _render_force_password_change() -> None:
     hide_sidebar()
+    inject_login_styles()
     user = st.session_state["auth_user"]
-    _, center, _ = st.columns([1, 2, 1])
-    with center:
-        render_brand_header("Sécurité du compte")
-        st.title("Changement de mot de passe obligatoire")
-        st.info(
-            f"Bonjour {user['login']}. Votre mot de passe doit être modifié avant d'accéder à la plateforme (12 caractères minimum)."
-        )
-        with st.form("force_pw_form"):
-            new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
-            confirm_pw = st.text_input("Confirmation du nouveau mot de passe", type="password")
-            submitted = st.form_submit_button("Mettre à jour le mot de passe", type="primary", use_container_width=True)
-        if submitted:
-            if new_pw != confirm_pw:
-                st.error("Les deux mots de passe ne correspondent pas.")
-                return
-            res = _call_auth("POST", "/auth/change-password", json_body={"new_password": new_pw})
-            if res:
-                st.session_state["auth_user"] = res["user"]
-                st.success("Mot de passe mis à jour.")
-                st.rerun()
+    left_col, right_col = st.columns([1.05, 1.0], gap="large")
+    with left_col:
+        render_login_brand_panel()
+    with right_col:
+        with st.container(border=True, key="fl_login_auth_card"):
+            st.title("Changement de mot de passe obligatoire")
+            st.info(
+                f"Bonjour {user['login']}. Votre mot de passe doit être modifié avant d'accéder à la plateforme (12 caractères minimum)."
+            )
+            with st.form("force_pw_form"):
+                new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
+                confirm_pw = st.text_input("Confirmation du nouveau mot de passe", type="password")
+                submitted = st.form_submit_button("Mettre à jour le mot de passe", type="primary", use_container_width=True)
+            if submitted:
+                if new_pw != confirm_pw:
+                    st.error("Les deux mots de passe ne correspondent pas.")
+                    return
+                res = _call_auth("POST", "/auth/change-password", json_body={"new_password": new_pw})
+                if res:
+                    st.session_state["auth_user"] = res["user"]
+                    st.success("Mot de passe mis à jour.")
+                    st.rerun()
+
+
+def _render_auth_gate() -> None:
+    """Point d'entrée unique hors session (connexion ou changement de mot de passe obligatoire)."""
+    token = st.session_state.get("auth_token")
+    user = st.session_state.get("auth_user")
+    if not token or not user:
+        _render_login_page()
+    else:
+        _render_force_password_change()
 
 
 # --- Pages Analyste ----------------------------------------------------------
@@ -1221,16 +1273,9 @@ def page_account() -> None:
 def main() -> None:
     token = st.session_state.get("auth_token")
     user = st.session_state.get("auth_user")
-    if not token or not user:
+    if not token or not user or user.get("must_change_password"):
         st.navigation(
-            [st.Page(_render_login_page, title="Connexion", url_path="login")],
-            position="hidden",
-        ).run()
-        return
-
-    if user.get("must_change_password"):
-        st.navigation(
-            [st.Page(_render_force_password_change, title="Changement de mot de passe", url_path="change-password")],
+            [st.Page(_render_auth_gate, title="Connexion", url_path="login")],
             position="hidden",
         ).run()
         return

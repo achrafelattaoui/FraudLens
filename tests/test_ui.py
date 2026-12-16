@@ -567,10 +567,27 @@ def test_login_and_logout_hide_sidebar_menu(monkeypatch):
     logout_btns[0].click().run()
 
     assert "auth_token" not in at.session_state
-    assert any("FraudLens — Connexion" in t.value for t in at.title)
+    assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
     assert any('section[data-testid="stSidebar"]' in str(m.value) for m in at.markdown)
     at.run()
     assert len(at.sidebar) == 0
+
+
+def test_login_split_screen_and_password_toggle_ux(monkeypatch):
+    """Vérifie le rendu split-screen, le slogan, la validation et l'option de visibilité du mot de passe."""
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr("src.ui.client.api_request", lambda *a, **kw: {})
+    at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
+    assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
+    assert any("La confiance commence par une détection intelligente." in str(m.value) for m in at.markdown)
+    assert len(at.toggle) >= 2
+    # Basculer l'affichage du mot de passe analyste
+    at.toggle(key="show_pw_analyst").set_value(True).run()
+    assert at.text_input(key="pw_analyst").proto.type == 0
+    # Validation côté interface sur champs vides
+    at.button[0].click().run()
+    assert any("Veuillez renseigner" in e.value for e in at.error)
 
 
 

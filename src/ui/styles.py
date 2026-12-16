@@ -473,6 +473,401 @@ def hide_sidebar() -> None:
     )
 
 
+def inject_login_styles() -> None:
+    """Styles dédiés à la page de connexion split-screen (identité claire bleu/sarcelle)."""
+    st.markdown(
+        """
+        <style>
+        html, body, [data-testid="stAppViewContainer"] {
+            background:
+                radial-gradient(circle at 12% 18%, rgba(37, 99, 235, 0.08), transparent 44%),
+                radial-gradient(circle at 88% 82%, rgba(20, 184, 166, 0.09), transparent 46%),
+                #f8fafc !important;
+        }
+
+        header[data-testid="stHeader"] {
+            background: transparent !important;
+            border-bottom: none !important;
+        }
+
+        .block-container {
+            max-width: 1120px !important;
+            padding-top: 2.4rem !important;
+            padding-bottom: 2.5rem !important;
+        }
+
+        @keyframes fl-float {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-7px); }
+        }
+
+        @keyframes fl-panel-in {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes fl-pulse-ring {
+            0% { transform: scale(0.95); opacity: 0.7; }
+            70% { transform: scale(1.35); opacity: 0; }
+            100% { transform: scale(1.35); opacity: 0; }
+        }
+
+        .fl-login-brand {
+            background: linear-gradient(145deg, #ffffff 0%, #eff6ff 56%, #f0fdfa 100%);
+            border: 1px solid #dbeafe;
+            border-radius: 22px;
+            padding: 2.15rem 2rem;
+            box-shadow: 0 18px 44px rgba(15, 23, 42, 0.06);
+            display: flex;
+            flex-direction: column;
+            gap: 1.35rem;
+        }
+
+        .fl-login-logo-row {
+            display: flex;
+            align-items: center;
+            gap: 0.85rem;
+        }
+
+        .fl-login-logo-mark {
+            width: 46px;
+            height: 46px;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 1.15rem;
+            letter-spacing: -0.02em;
+            box-shadow: 0 8px 20px rgba(37, 99, 235, 0.25);
+            flex-shrink: 0;
+        }
+
+        .fl-login-brand-name {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #0f172a;
+            letter-spacing: -0.03em;
+            line-height: 1.15;
+        }
+
+        .fl-login-brand-sub {
+            font-size: 0.88rem;
+            color: #475569;
+            margin-top: 2px;
+        }
+
+        .fl-hero-visual {
+            position: relative;
+            background: rgba(255, 255, 255, 0.82);
+            border: 1px solid rgba(191, 219, 254, 0.75);
+            border-radius: 18px;
+            padding: 1rem;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 24px rgba(37, 99, 235, 0.06);
+            overflow: hidden;
+        }
+
+        .fl-float-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 999px;
+            padding: 0.36rem 0.78rem;
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: #0f172a;
+            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
+            animation: fl-float 5.5s ease-in-out infinite;
+        }
+
+        .fl-float-chip.teal {
+            border-color: #99f6e4;
+            color: #0f766e;
+            animation-delay: -2.6s;
+        }
+
+        .fl-float-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+            margin-top: 0.65rem;
+        }
+
+        .fl-login-tagline {
+            font-size: 1.06rem;
+            font-weight: 600;
+            color: #0f172a;
+            letter-spacing: -0.015em;
+            line-height: 1.45;
+            margin: 0;
+        }
+
+        .fl-login-trust-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+
+        .fl-trust-pill {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: #1e40af;
+            background: rgba(239, 246, 255, 0.9);
+            border: 1px solid #bfdbfe;
+            border-radius: 999px;
+            padding: 0.24rem 0.68rem;
+        }
+
+        .fl-trust-pill.teal {
+            color: #0f766e;
+            background: rgba(240, 253, 250, 0.95);
+            border-color: #99f6e4;
+        }
+
+        /* Carte d'authentification droite (border=True sur colonne droite) */
+        .st-key-fl_login_auth_card {
+            background: #ffffff !important;
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 22px !important;
+            padding: 1.35rem 1.35rem 1.15rem 1.35rem !important;
+            box-shadow: 0 20px 50px rgba(15, 23, 42, 0.07) !important;
+        }
+
+        /* Formulaires intégrés dans la carte d'auth (sans double bordure) */
+        .st-key-fl_login_auth_card div[data-testid="stForm"] {
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+
+        /* Titre d'accueil carte droite */
+        .st-key-fl_login_auth_card h1 {
+            font-size: 1.6rem !important;
+            font-weight: 800 !important;
+            letter-spacing: -0.025em !important;
+            color: #0f172a !important;
+            margin-bottom: 0.15rem !important;
+        }
+
+        /* Onglets transformés en cartes de sélection de rôle */
+        div[data-testid="stTabs"] div[data-baseweb="tab-list"] {
+            display: grid !important;
+            grid-template-columns: 1fr 1fr !important;
+            gap: 0.75rem !important;
+            border-bottom: none !important;
+            margin-top: 0.25rem !important;
+            margin-bottom: 1.05rem !important;
+        }
+
+        div[data-testid="stTabs"] div[data-baseweb="tab-highlight"],
+        div[data-testid="stTabs"] div[data-baseweb="tab-border"] {
+            display: none !important;
+        }
+
+        div[data-testid="stTabs"] button[role="tab"] {
+            background: #f8fafc !important;
+            border: 1.5px solid #e2e8f0 !important;
+            border-radius: 14px !important;
+            padding: 0.85rem 0.95rem !important;
+            min-height: 68px !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            justify-content: center !important;
+            text-align: left !important;
+            color: #334155 !important;
+            font-size: 0.9rem !important;
+            font-weight: 700 !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+            transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease !important;
+        }
+
+        div[data-testid="stTabs"] button[role="tab"]:hover {
+            transform: translateY(-2px);
+            border-color: #93c5fd !important;
+            background: #ffffff !important;
+            box-shadow: 0 8px 18px rgba(37, 99, 235, 0.08) !important;
+        }
+
+        div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%) !important;
+            border: 1.5px solid #2563eb !important;
+            color: #0f172a !important;
+            box-shadow: 0 8px 20px rgba(37, 99, 235, 0.12) !important;
+        }
+
+        div[data-testid="stTabs"] button[role="tab"]:nth-child(1)::after {
+            content: "Analyse des alertes & fraude";
+            display: block;
+            font-size: 0.74rem;
+            font-weight: 500;
+            color: #64748b;
+            margin-top: 2px;
+        }
+
+        div[data-testid="stTabs"] button[role="tab"]:nth-child(2)::after {
+            content: "Supervision, modèle & accès";
+            display: block;
+            font-size: 0.74rem;
+            font-weight: 500;
+            color: #64748b;
+            margin-top: 2px;
+        }
+
+        div[data-testid="stTabs"] div[data-baseweb="tab-panel"] {
+            animation: fl-panel-in 0.26s ease-out;
+            padding-top: 0.15rem !important;
+        }
+
+        /* Icônes dans les champs Identifiant / Mot de passe */
+        div[data-testid="stTextInput"]:has(input[aria-label*="Identifiant"]) div[data-baseweb="base-input"]::before,
+        div[data-testid="stTextInput"]:has(input[aria-label*="Mot de passe"]) div[data-baseweb="base-input"]::before {
+            content: "";
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 17px;
+            height: 17px;
+            background-repeat: no-repeat;
+            background-size: contain;
+            opacity: 0.58;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        div[data-testid="stTextInput"]:has(input[aria-label*="Identifiant"]) div[data-baseweb="base-input"],
+        div[data-testid="stTextInput"]:has(input[aria-label*="Mot de passe"]) div[data-baseweb="base-input"] {
+            position: relative !important;
+        }
+
+        div[data-testid="stTextInput"]:has(input[aria-label*="Identifiant"]) div[data-baseweb="base-input"]::before {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23475569' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z'/%3E%3C/svg%3E");
+        }
+
+        div[data-testid="stTextInput"]:has(input[aria-label*="Mot de passe"]) div[data-baseweb="base-input"]::before {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23475569' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z'/%3E%3C/svg%3E");
+        }
+
+        div[data-testid="stTextInput"]:has(input[aria-label*="Identifiant"]) input,
+        div[data-testid="stTextInput"]:has(input[aria-label*="Mot de passe"]) input {
+            padding-left: 2.4rem !important;
+        }
+
+        div[data-baseweb="input"]:focus-within {
+            border-color: #2563eb !important;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+        }
+
+        /* Bouton principal connexion dégradé bleu-sarcelle */
+        button[kind="primary"], button[data-testid="baseButton-primary"] {
+            background: linear-gradient(135deg, #2563eb 0%, #0d9488 100%) !important;
+            border: none !important;
+            border-radius: 12px !important;
+            padding: 0.62rem 1.2rem !important;
+            font-size: 0.95rem !important;
+            font-weight: 600 !important;
+            box-shadow: 0 8px 20px rgba(37, 99, 235, 0.22) !important;
+            transition: transform 0.16s ease, box-shadow 0.2s ease !important;
+        }
+
+        button[kind="primary"]:hover, button[data-testid="baseButton-primary"]:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 12px 24px rgba(13, 148, 136, 0.26) !important;
+        }
+
+        /* Responsive tablette et mobile */
+        @media (max-width: 960px) {
+            .block-container {
+                padding-top: 1.25rem !important;
+            }
+            div[data-testid="stHorizontalBlock"] {
+                flex-direction: column !important;
+                gap: 1.25rem !important;
+            }
+            .fl-login-brand {
+                padding: 1.4rem 1.25rem;
+            }
+            div[data-testid="stTabs"] div[data-baseweb="tab-list"] {
+                grid-template-columns: 1fr !important;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_login_brand_panel() -> None:
+    """Panneau gauche de la page de connexion (identité visuelle, illustration SVG animée et slogan)."""
+    st.markdown(
+        """
+        <div class="fl-login-brand">
+            <div class="fl-login-logo-row">
+                <div class="fl-login-logo-mark">FL</div>
+                <div>
+                    <div class="fl-login-brand-name">FraudLens</div>
+                    <div class="fl-login-brand-sub">Détection et supervision des transactions financières</div>
+                </div>
+            </div>
+            <div class="fl-hero-visual">
+                <svg viewBox="0 0 420 215" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Illustration sécurité financière FraudLens">
+                    <defs>
+                        <linearGradient id="flLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stop-color="#2563eb"/>
+                            <stop offset="100%" stop-color="#0d9488"/>
+                        </linearGradient>
+                        <linearGradient id="flAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="#2563eb" stop-opacity="0.18"/>
+                            <stop offset="100%" stop-color="#0d9488" stop-opacity="0.0"/>
+                        </linearGradient>
+                        <linearGradient id="flShieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#2563eb"/>
+                            <stop offset="100%" stop-color="#0d9488"/>
+                        </linearGradient>
+                    </defs>
+                    <!-- Grille discrète -->
+                    <g stroke="#e2e8f0" stroke-width="1" stroke-dasharray="4 4">
+                        <line x1="20" y1="55" x2="400" y2="55"/>
+                        <line x1="20" y1="105" x2="400" y2="105"/>
+                        <line x1="20" y1="155" x2="400" y2="155"/>
+                    </g>
+                    <!-- Courbe d'analyse temps réel -->
+                    <path d="M 24 168 C 72 158, 96 120, 140 126 C 184 132, 206 72, 254 84 C 302 96, 336 46, 396 52 L 396 190 L 24 190 Z" fill="url(#flAreaGrad)"/>
+                    <path d="M 24 168 C 72 158, 96 120, 140 126 C 184 132, 206 72, 254 84 C 302 96, 336 46, 396 52" fill="none" stroke="url(#flLineGrad)" stroke-width="3.2" stroke-linecap="round"/>
+                    <!-- Noeuds de surveillance -->
+                    <circle cx="140" cy="126" r="5" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/>
+                    <circle cx="254" cy="84" r="5" fill="#ffffff" stroke="#0d9488" stroke-width="2.5"/>
+                    <circle cx="352" cy="54" r="6" fill="#0d9488"/>
+                    <!-- Bouclier central -->
+                    <g transform="translate(174, 24)">
+                        <rect x="0" y="0" width="76" height="82" rx="18" fill="#ffffff" stroke="#dbeafe" stroke-width="1.5"/>
+                        <path d="M38 16 L56 24 V40 C56 52 48 61 38 66 C28 61 20 52 20 40 V24 L38 16 Z" fill="url(#flShieldGrad)"/>
+                        <path d="M31 41 L36 46 L46 35" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                    </g>
+                </svg>
+                <div class="fl-float-row">
+                    <span class="fl-float-chip">Scoring en flux Kafka</span>
+                    <span class="fl-float-chip teal">Explicabilité TreeSHAP</span>
+                </div>
+            </div>
+            <p class="fl-login-tagline">La confiance commence par une détection intelligente.</p>
+            <div class="fl-login-trust-row">
+                <span class="fl-trust-pill">Contrôle RBAC</span>
+                <span class="fl-trust-pill teal">Session JWT isolée</span>
+                <span class="fl-trust-pill">Traçabilité RGPD</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_brand_header(subtitle: Optional[str] = None) -> None:
     """Affiche le logotype FraudLens sans titre Streamlit supplémentaire."""
     sub_html = f'<div class="fl-brand-sub">{escape(subtitle)}</div>' if subtitle else ""
