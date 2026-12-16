@@ -525,4 +525,20 @@ def test_login_tabs_registration_and_registrations_page_rbac(monkeypatch):
     assert any("Approuver" in b.label for b in at_adm_reg.button)
 
 
+def test_ui_light_theme_and_styles_xss_escaping():
+    """Vérifie le thème clair et l'échappement HTML des composants visuels."""
+    from pathlib import Path
+    from src.ui.styles import badge_html
+
+    cfg = Path(".streamlit/config.toml").read_text(encoding="utf-8")
+    assert 'base = "light"' in cfg
+    assert 'backgroundColor = "#f8fafc"' in cfg
+
+    escaped = badge_html("bloquer simulé", "<script>alert(1)</script>")
+    assert "<script>" not in escaped
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in escaped
+    assert "fl-pill" in badge_html("ok")
+
+
+
 

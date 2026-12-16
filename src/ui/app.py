@@ -18,8 +18,19 @@ from src.ui.client import (
     ApiSessionExpiredError,
     ensure_admin_role,
 )
+from src.ui.styles import (
+    inject_global_styles,
+    render_alert_banner,
+    render_brand_header,
+    render_key_value_cards,
+    render_service_cards,
+    render_shap_contributions,
+    render_sidebar_user_card,
+    render_subtitle,
+)
 
-st.set_page_config(page_title="FraudLens", page_icon="🛡️", layout="wide")
+st.set_page_config(page_title="FraudLens", page_icon="🛡️", layout="wide", initial_sidebar_state="expanded")
+inject_global_styles()
 
 
 def _clear_session(message: Optional[str] = None) -> None:
@@ -129,112 +140,123 @@ def _call_auth(
 
 
 def _render_login_page() -> None:
-    st.title("FraudLens — Connexion")
-    if st.session_state.get("auth_notice"):
-        st.warning(st.session_state.pop("auth_notice"))
+    _, center, _ = st.columns([1, 2.2, 1])
+    with center:
+        render_brand_header("Détection et supervision des transactions financières")
+        st.title("FraudLens — Connexion")
+        render_subtitle("Authentification sécurisée par rôle. Votre session reste strictement isolée.")
+        if st.session_state.get("auth_notice"):
+            st.warning(st.session_state.pop("auth_notice"))
 
-    tab_an, tab_adm = st.tabs(["Espace analyste", "Espace administrateur"])
+        tab_an, tab_adm = st.tabs(["Espace analyste", "Espace administrateur"])
 
-    with tab_an:
-        with st.form("login_form"):
-            login = st.text_input("Identifiant", key="login_analyst")
-            password = st.text_input("Mot de passe", type="password", key="pw_analyst")
-            submitted = st.form_submit_button("Se connecter", type="primary")
+        with tab_an:
+            with st.form("login_form"):
+                login = st.text_input("Identifiant", key="login_analyst", placeholder="ex. analyste1")
+                password = st.text_input("Mot de passe", type="password", key="pw_analyst", placeholder="••••••••••••")
+                submitted = st.form_submit_button("Se connecter", type="primary", use_container_width=True)
 
-        if submitted:
-            try:
-                data = ui_client.api_request(
-                    "POST",
-                    "/auth/login",
-                    json_body={"login": login, "password": password, "actor_type": "analyst"},
-                    base_url=ui_client.get_auth_base_url(),
+            if submitted:
+                try:
+                    data = ui_client.api_request(
+                        "POST",
+                        "/auth/login",
+                        json_body={"login": login, "password": password, "actor_type": "analyst"},
+                        base_url=ui_client.get_auth_base_url(),
+                    )
+                    st.session_state["auth_token"] = data["access_token"]
+                    st.session_state["auth_user"] = data["user"]
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
+
+            with st.expander("Demander un compte"):
+                st.caption(
+                    "Politique mot de passe : 12 caractères minimum, aucun mot de passe courant, "
+                    "ne doit pas contenir votre identifiant."
                 )
-                st.session_state["auth_token"] = data["access_token"]
-                st.session_state["auth_user"] = data["user"]
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
+                st.warning("Avertissement : aucune donnée personnelle sensible ne doit être saisie dans la note.")
+                with st.form("register_analyst_form"):
+                    reg_login = st.text_input("Identifiant souhaité (3 à 32 car.)", key="reg_login")
+                    reg_name = st.text_input("Nom affiché", key="reg_name")
+                    reg_pw = st.text_input("Mot de passe (12 car. min.)", type="password", key="reg_pw")
+                    reg_pw2 = st.text_input("Confirmation du mot de passe", type="password", key="reg_pw2")
+                    reg_note = st.text_area("Note facultative (équipe / contexte, max 200 car.)", max_chars=200, key="reg_note")
+                    reg_submit = st.form_submit_button("Envoyer la demande", use_container_width=True)
+                if reg_submit:
+                    if reg_pw != reg_pw2:
+                        st.error("Les deux mots de passe ne correspondent pas.")
+                    else:
+                        try:
+                            res = ui_client.api_request(
+                                "POST",
+                                "/auth/register",
+                                json_body={
+                                    "login": reg_login,
+                                    "display_name": reg_name,
+                                    "password": reg_pw,
+                                    "registration_note": reg_note or None,
+                                },
+                                base_url=ui_client.get_auth_base_url(),
+                            )
+                            st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
+                        except Exception as exc:
+                            st.error(str(exc))
 
-        with st.expander("Demander un compte"):
-            st.caption(
-                "Politique mot de passe : 12 caractères minimum, aucun mot de passe courant, "
-                "ne doit pas contenir votre identifiant."
-            )
-            st.warning("Avertissement : aucune donnée personnelle sensible ne doit être saisie dans la note.")
-            with st.form("register_analyst_form"):
-                reg_login = st.text_input("Identifiant souhaité (3 à 32 car.)", key="reg_login")
-                reg_name = st.text_input("Nom affiché", key="reg_name")
-                reg_pw = st.text_input("Mot de passe (12 car. min.)", type="password", key="reg_pw")
-                reg_pw2 = st.text_input("Confirmation du mot de passe", type="password", key="reg_pw2")
-                reg_note = st.text_area("Note facultative (équipe / contexte, max 200 car.)", max_chars=200, key="reg_note")
-                reg_submit = st.form_submit_button("Envoyer la demande")
-            if reg_submit:
-                if reg_pw != reg_pw2:
-                    st.error("Les deux mots de passe ne correspondent pas.")
-                else:
-                    try:
-                        res = ui_client.api_request(
-                            "POST",
-                            "/auth/register",
-                            json_body={
-                                "login": reg_login,
-                                "display_name": reg_name,
-                                "password": reg_pw,
-                                "registration_note": reg_note or None,
-                            },
-                            base_url=ui_client.get_auth_base_url(),
-                        )
-                        st.success(res.get("message", "Si les informations sont valides, votre demande sera examinée."))
-                    except Exception as exc:
-                        st.error(str(exc))
+        with tab_adm:
+            with st.form("login_form_admin"):
+                adm_login = st.text_input("Identifiant administrateur", key="login_admin", placeholder="ex. admin")
+                adm_password = st.text_input("Mot de passe", type="password", key="pw_admin", placeholder="••••••••••••")
+                adm_submitted = st.form_submit_button("Se connecter (administrateur)", type="primary", use_container_width=True)
 
-    with tab_adm:
-        with st.form("login_form_admin"):
-            adm_login = st.text_input("Identifiant administrateur", key="login_admin")
-            adm_password = st.text_input("Mot de passe", type="password", key="pw_admin")
-            adm_submitted = st.form_submit_button("Se connecter (administrateur)", type="primary")
-
-        if adm_submitted:
-            try:
-                data = ui_client.api_request(
-                    "POST",
-                    "/auth/login",
-                    json_body={"login": adm_login, "password": adm_password, "actor_type": "admin"},
-                    base_url=ui_client.get_auth_base_url(),
-                )
-                st.session_state["auth_token"] = data["access_token"]
-                st.session_state["auth_user"] = data["user"]
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
+            if adm_submitted:
+                try:
+                    data = ui_client.api_request(
+                        "POST",
+                        "/auth/login",
+                        json_body={"login": adm_login, "password": adm_password, "actor_type": "admin"},
+                        base_url=ui_client.get_auth_base_url(),
+                    )
+                    st.session_state["auth_token"] = data["access_token"]
+                    st.session_state["auth_user"] = data["user"]
+                    st.rerun()
+                except Exception as exc:
+                    st.error(str(exc))
 
 
 def _render_force_password_change() -> None:
     user = st.session_state["auth_user"]
-    st.title("Changement de mot de passe obligatoire")
-    st.info(
-        f"Bonjour {user['login']}. Votre mot de passe doit être modifié avant d'accéder à la plateforme (12 caractères minimum)."
-    )
-    with st.form("force_pw_form"):
-        new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
-        confirm_pw = st.text_input("Confirmation du nouveau mot de passe", type="password")
-        submitted = st.form_submit_button("Mettre à jour le mot de passe", type="primary")
-    if submitted:
-        if new_pw != confirm_pw:
-            st.error("Les deux mots de passe ne correspondent pas.")
-            return
-        res = _call_auth("POST", "/auth/change-password", json_body={"new_password": new_pw})
-        if res:
-            st.session_state["auth_user"] = res["user"]
-            st.success("Mot de passe mis à jour.")
-            st.rerun()
+    _, center, _ = st.columns([1, 2, 1])
+    with center:
+        render_brand_header("Sécurité du compte")
+        st.title("Changement de mot de passe obligatoire")
+        st.info(
+            f"Bonjour {user['login']}. Votre mot de passe doit être modifié avant d'accéder à la plateforme (12 caractères minimum)."
+        )
+        with st.form("force_pw_form"):
+            new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
+            confirm_pw = st.text_input("Confirmation du nouveau mot de passe", type="password")
+            submitted = st.form_submit_button("Mettre à jour le mot de passe", type="primary", use_container_width=True)
+        if submitted:
+            if new_pw != confirm_pw:
+                st.error("Les deux mots de passe ne correspondent pas.")
+                return
+            res = _call_auth("POST", "/auth/change-password", json_body={"new_password": new_pw})
+            if res:
+                st.session_state["auth_user"] = res["user"]
+                st.success("Mot de passe mis à jour.")
+                st.rerun()
 
 
 # --- Pages Analyste ----------------------------------------------------------
 def page_analyst_alerts() -> None:
     st.header("Mes alertes")
+    render_subtitle("File priorisée des transactions à vérifier ou bloquer. Aucun identifiant client en clair n'est exposé.")
     user = st.session_state["auth_user"]
-    status_opt = st.selectbox("Filtrer par statut", ["tous", "nouvelle", "en_cours", "confirmée", "rejetée"])
+
+    f_col1, f_col2 = st.columns([1, 2])
+    with f_col1:
+        status_opt = st.selectbox("Filtrer par statut", ["tous", "nouvelle", "en_cours", "confirmée", "rejetée"])
     params = {} if status_opt == "tous" else {"status": status_opt}
     data = _call_api("GET", "/alerts", params=params)
     if not data:
@@ -243,6 +265,12 @@ def page_analyst_alerts() -> None:
     if not alerts:
         st.info("Aucune alerte à afficher.")
         return
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Alertes affichées", len(alerts))
+    k2.metric("Nouvelles", sum(1 for a in alerts if a.get("status") == "nouvelle"))
+    k3.metric("En cours", sum(1 for a in alerts if a.get("status") == "en_cours"))
+    k4.metric("Signalées admin", sum(1 for a in alerts if a.get("escalated")))
 
     df_view = pd.DataFrame([
         {
@@ -259,75 +287,101 @@ def page_analyst_alerts() -> None:
         }
         for a in alerts
     ])
-    st.dataframe(df_view, use_container_width=True, hide_index=True)
+    st.dataframe(
+        df_view,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "score": st.column_config.ProgressColumn("Score risque", min_value=0.0, max_value=1.0, format="%.4f"),
+            "montant (unités monétaires)": st.column_config.NumberColumn("Montant", format="%.2f"),
+        },
+    )
 
     alert_ids = [a["alert_id"] for a in alerts]
-    selected_id = st.selectbox("Sélectionner une alerte", alert_ids)
+    with f_col2:
+        selected_id = st.selectbox(
+            "Sélectionner une alerte",
+            alert_ids,
+            format_func=lambda aid: next(
+                (f"Alerte #{a['alert_id']} — {a['type']} ({float(a['amount']):,.0f} u.m., score {float(a['score']):.3f})" for a in alerts if a["alert_id"] == aid),
+                str(aid),
+            ),
+        )
     detail = _call_api("GET", f"/alerts/{selected_id}")
     if not detail:
         return
 
     st.subheader(f"Détail de l'alerte #{detail['alert_id']} (transaction {detail['transaction_id']})")
+    render_alert_banner(detail)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Score", f"{float(detail['score']):.4f}")
     c2.metric("Montant", f"{float(detail['amount']):,.2f} unités monétaires")
     c3.metric("Décision modèle", detail["decision"])
     c4.metric("Statut", detail["status"])
-    st.caption(f"Pseudonyme client (RGPD) : `{detail['customer_pseudo_id']}`")
 
     expl = detail.get("explanation") or {}
     top_feats = expl.get("top_features") or []
-    if top_feats:
+    if top_feats or detail.get("explanation_text"):
         st.markdown("**3 principaux facteurs de risque :**")
-        st.dataframe(pd.DataFrame(top_feats[:3]), use_container_width=True, hide_index=True)
-    if detail.get("explanation_text"):
-        st.info(detail["explanation_text"])
+        if top_feats:
+            render_shap_contributions(top_feats)
+        if detail.get("explanation_text"):
+            st.info(detail["explanation_text"])
 
     col_a, col_b = st.columns(2)
     with col_a:
         if detail["status"] == "nouvelle" and detail.get("analyst") is None:
-            if st.button("Prendre en charge cette alerte", type="primary"):
-                res = _call_api("POST", f"/alerts/{selected_id}/take", json_body={})
-                if res:
-                    st.success("Alerte prise en charge.")
-                    st.rerun()
+            with st.container(border=True):
+                st.markdown("**Prise en charge**")
+                st.caption("Attribuez-vous cette alerte pour démarrer l'investigation.")
+                if st.button("Prendre en charge cette alerte", type="primary", use_container_width=True):
+                    res = _call_api("POST", f"/alerts/{selected_id}/take", json_body={})
+                    if res:
+                        st.success("Alerte prise en charge.")
+                        st.rerun()
 
         if detail["status"] == "en_cours" and detail.get("analyst") == user["login"]:
-            st.warning("Confirmer une fraude notifiera automatiquement l'administrateur.")
-            st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
-            confirm_comment = st.text_input("Commentaire de confirmation (optionnel)", key="conf_c")
-            if st.button("Confirmer la fraude", type="primary"):
-                res = _call_api("POST", f"/alerts/{selected_id}/confirm", json_body={"comment": confirm_comment or None})
-                if res:
-                    st.success("Fraude confirmée et administrateur notifié.")
-                    st.rerun()
+            with st.container(border=True):
+                st.markdown("**Confirmer la fraude**")
+                st.warning("Confirmer une fraude notifiera automatiquement l'administrateur.")
+                st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
+                confirm_comment = st.text_input("Commentaire de confirmation (optionnel)", key="conf_c")
+                if st.button("Confirmer la fraude", type="primary", use_container_width=True):
+                    res = _call_api("POST", f"/alerts/{selected_id}/confirm", json_body={"comment": confirm_comment or None})
+                    if res:
+                        st.success("Fraude confirmée et administrateur notifié.")
+                        st.rerun()
 
     with col_b:
         if detail["status"] == "en_cours" and detail.get("analyst") == user["login"]:
-            st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
-            rej_comment = st.text_input("Motif de rejet (obligatoire)", key="rej_c")
-            if st.button("Rejeter (fausse alerte)"):
-                if not rej_comment.strip():
-                    st.error("Un motif est obligatoire pour rejeter.")
-                else:
-                    res = _call_api("POST", f"/alerts/{selected_id}/reject", json_body={"comment": rej_comment})
-                    if res:
-                        st.success("Alerte rejetée.")
-                        st.rerun()
+            with st.container(border=True):
+                st.markdown("**Rejeter ou signaler**")
+                st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
+                rej_comment = st.text_input("Motif de rejet (obligatoire)", key="rej_c")
+                if st.button("Rejeter (fausse alerte)", use_container_width=True):
+                    if not rej_comment.strip():
+                        st.error("Un motif est obligatoire pour rejeter.")
+                    else:
+                        res = _call_api("POST", f"/alerts/{selected_id}/reject", json_body={"comment": rej_comment})
+                        if res:
+                            st.success("Alerte rejetée.")
+                            st.rerun()
 
-            esc_comment = st.text_input("Motif du signalement manuel (obligatoire)", key="esc_c")
-            if st.button("Signaler à l'administrateur"):
-                if not esc_comment.strip():
-                    st.error("Un commentaire est obligatoire pour signaler.")
-                else:
-                    res = _call_api("POST", f"/alerts/{selected_id}/escalate", json_body={"comment": esc_comment})
-                    if res:
-                        st.success("Signalement envoyé à l'administrateur.")
-                        st.rerun()
+                st.divider()
+                esc_comment = st.text_input("Motif du signalement manuel (obligatoire)", key="esc_c")
+                if st.button("Signaler à l'administrateur", use_container_width=True):
+                    if not esc_comment.strip():
+                        st.error("Un commentaire est obligatoire pour signaler.")
+                    else:
+                        res = _call_api("POST", f"/alerts/{selected_id}/escalate", json_body={"comment": esc_comment})
+                        if res:
+                            st.success("Signalement envoyé à l'administrateur.")
+                            st.rerun()
 
 
 def page_analyst_escalations() -> None:
     st.header("Mes signalements")
+    render_subtitle("Suivi des alertes confirmées ou escaladées vers l'équipe d'administration.")
     data = _call_api("GET", "/escalations/mine")
     if not data:
         return
@@ -340,6 +394,7 @@ def page_analyst_escalations() -> None:
 
 def page_analyst_stats() -> None:
     st.header("Mes statistiques")
+    render_subtitle("Synthèse de votre activité personnelle de traitement des alertes.")
     stats = _call_api("GET", "/stats/me")
     if not stats:
         return
@@ -352,6 +407,7 @@ def page_analyst_stats() -> None:
 
 def page_analyst_history() -> None:
     st.header("Mon historique")
+    render_subtitle("Journal chronologique de vos actions sur les alertes.")
     data = _call_api("GET", "/history/me")
     if not data:
         return
@@ -375,6 +431,7 @@ def page_admin_dashboard() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord administrateur")
+    render_subtitle("Vue synthétique de la file d'alertes, des notifications et de la charge par analyste.")
     stats = _call_cached_admin_api("/stats")
     notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
     if stats:
@@ -384,14 +441,19 @@ def page_admin_dashboard() -> None:
         c3.metric("En cours", stats["by_status"].get("en_cours", 0))
         c4.metric("Notifications non lues", notifs.get("unread_count", 0) if notifs else 0)
         if stats.get("workload"):
-            st.subheader("Charge par analyste")
-            st.dataframe(pd.DataFrame(stats["workload"]), use_container_width=True, hide_index=True)
+            with st.container(border=True):
+                st.subheader("Charge par analyste")
+                wl_df = pd.DataFrame(stats["workload"])
+                if "analyst" in wl_df.columns and "count" in wl_df.columns:
+                    st.bar_chart(wl_df.set_index("analyst")["count"], color="#2563eb")
+                st.dataframe(wl_df, use_container_width=True, hide_index=True)
 
 
 def page_admin_escalations() -> None:
     if not _guard_admin():
         return
     st.header("Fraudes signalées (boîte de réception)")
+    render_subtitle("Traitement des fraudes confirmées et des signalements manuels envoyés par les analystes.")
     data = _call_api("GET", "/admin/escalations")
     if not data:
         return
@@ -399,6 +461,12 @@ def page_admin_escalations() -> None:
     if not rows:
         st.info("Aucun signalement reçu.")
         return
+
+    e1, e2, e3 = st.columns(3)
+    e1.metric("Total signalements", len(rows))
+    e2.metric("À traiter", sum(1 for r in rows if r.get("status") != "traitée"))
+    e3.metric("Clôturés", sum(1 for r in rows if r.get("status") == "traitée"))
+
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
     esc_ids = [r["escalation_id"] for r in rows]
@@ -408,18 +476,22 @@ def page_admin_escalations() -> None:
     c1, c2 = st.columns(2)
     with c1:
         if sel_row["status"] == "reçue":
-            if st.button("Prendre en charge (en_traitement)", type="primary"):
-                res = _call_api("POST", f"/admin/escalations/{sel_id}/take")
-                if res:
-                    st.success("Signalement pris en charge.")
-                    st.rerun()
+            with st.container(border=True):
+                st.markdown(f"**Prise en charge du signalement #{sel_id}**")
+                st.caption(f"Alerte #{sel_row.get('alert_id')} · Signalé par {sel_row.get('reported_by_login', '—')}")
+                if st.button("Prendre en charge (en_traitement)", type="primary", use_container_width=True):
+                    res = _call_api("POST", f"/admin/escalations/{sel_id}/take")
+                    if res:
+                        st.success("Signalement pris en charge.")
+                        st.rerun()
     with c2:
         if sel_row["status"] != "traitée":
             with st.form("handle_esc_form"):
+                st.markdown(f"**Clôturer le signalement #{sel_id}**")
                 decision = st.selectbox("Décision administrateur", ["blocage_confirmé", "classée_sans_suite", "à_investiguer"])
                 st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
                 comment = st.text_input("Commentaire administrateur (obligatoire)")
-                submit = st.form_submit_button("Clôturer le signalement", type="primary")
+                submit = st.form_submit_button("Clôturer le signalement", type="primary", use_container_width=True)
             if submit:
                 res = _call_api(
                     "POST",
@@ -435,6 +507,7 @@ def page_admin_alerts() -> None:
     if not _guard_admin():
         return
     st.header("Toutes les alertes et réaffectation")
+    render_subtitle("Supervision globale de la file d'alertes et réattribution entre analystes actifs.")
     data = _call_api("GET", "/alerts", params={"limit": 200})
     users_data = _call_api("GET", "/admin/users")
     if not data:
@@ -444,11 +517,13 @@ def page_admin_alerts() -> None:
     if alerts and users_data:
         active_analysts = [u["login"] for u in users_data.get("users", []) if u["active"]]
         with st.form("reassign_form"):
-            aid = st.selectbox("Alerte à réaffecter", [a["alert_id"] for a in alerts])
-            target = st.selectbox("Nouvel analyste", active_analysts)
+            st.subheader("Réaffecter une alerte")
+            r1, r2 = st.columns(2)
+            aid = r1.selectbox("Alerte à réaffecter", [a["alert_id"] for a in alerts])
+            target = r2.selectbox("Nouvel analyste", active_analysts)
             st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
             comment = st.text_input("Motif (optionnel)")
-            if st.form_submit_button("Réaffecter"):
+            if st.form_submit_button("Réaffecter", type="primary"):
                 res = _call_api("POST", f"/alerts/{aid}/reassign", json_body={"analyst": target, "comment": comment or None})
                 if res:
                     st.success("Alerte réaffectée.")
@@ -459,6 +534,7 @@ def page_admin_registrations() -> None:
     if not _guard_admin():
         return
     st.header("Demandes d'inscription (analystes)")
+    render_subtitle("Validation ou rejet des demandes de création de comptes analyste.")
     _render_reauth_box("registrations")
 
     status_filter = st.selectbox("Statut", ["pending", "rejected", "active", "all"], key="reg_status_filter")
@@ -482,15 +558,19 @@ def page_admin_registrations() -> None:
         )
         c_app, c_rej = st.columns(2)
         with c_app:
-            if st.button("Approuver au rôle analyste", type="primary"):
-                res = _call_auth("POST", f"/admin/registrations/{selected_id}/approve")
-                if res:
-                    st.success(f"Compte '{res['login']}' approuvé ({res['role']}).")
-                    st.rerun()
+            with st.container(border=True):
+                st.markdown("**Validation**")
+                st.caption("Active le compte avec le rôle strictement limité à `analyst`.")
+                if st.button("Approuver au rôle analyste", type="primary", use_container_width=True):
+                    res = _call_auth("POST", f"/admin/registrations/{selected_id}/approve")
+                    if res:
+                        st.success(f"Compte '{res['login']}' approuvé ({res['role']}).")
+                        st.rerun()
         with c_rej:
             with st.form("reject_reg_form"):
+                st.markdown("**Rejet motivé**")
                 reason = st.text_input("Motif de rejet obligatoire (3 car. min.)")
-                if st.form_submit_button("Rejeter la demande"):
+                if st.form_submit_button("Rejeter la demande", use_container_width=True):
                     res = _call_auth("POST", f"/admin/registrations/{selected_id}/reject", json_body={"reason": reason})
                     if res:
                         st.warning(f"Demande #{selected_id} rejetée.")
@@ -501,10 +581,8 @@ def page_admin_users() -> None:
     if not _guard_admin():
         return
     st.header("Gestion des utilisateurs")
-    st.info(
-        "Règles administrateur appliquées par le serveur : maximum 3 administrateurs actifs ; "
-        "impossible de désactiver, rétrograder ou supprimer le dernier administrateur actif ; "
-        "aucune modification de son propre rôle ou statut."
+    render_subtitle(
+        "Maximum 3 administrateurs actifs ; le dernier administrateur actif est protégé et aucune auto-élévation n'est autorisée."
     )
     _render_reauth_box("users")
 
@@ -527,7 +605,7 @@ def page_admin_users() -> None:
             new_name = st.text_input("Nom affiché")
             new_pw = st.text_input("Mot de passe initial (12 caractères min.)", type="password")
             must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
-            if st.form_submit_button("Créer l'analyste"):
+            if st.form_submit_button("Créer l'analyste", use_container_width=True):
                 res = _call_auth(
                     "POST",
                     "/admin/users",
@@ -548,7 +626,7 @@ def page_admin_users() -> None:
         with st.form("create_admin_form"):
             adm_login = st.text_input("Login administrateur")
             adm_name = st.text_input("Nom affiché administrateur")
-            if st.form_submit_button("Créer l'administrateur", type="primary"):
+            if st.form_submit_button("Créer l'administrateur", type="primary", use_container_width=True):
                 res = _call_auth(
                     "POST",
                     "/admin/users/admins",
@@ -564,9 +642,10 @@ def page_admin_users() -> None:
     if data and data.get("users"):
         st.subheader("Modifier un compte")
         with st.form("edit_user_form"):
-            target_id = st.selectbox("Compte", [u["analyst_id"] for u in data["users"]])
-            active_opt = st.selectbox("Statut actif", ["inchangé", "activer", "désactiver"])
-            role_opt = st.selectbox("Rôle (réauth requise si modifié)", ["inchangé", "analyst", "admin"])
+            u1, u2, u3 = st.columns(3)
+            target_id = u1.selectbox("Compte", [u["analyst_id"] for u in data["users"]])
+            active_opt = u2.selectbox("Statut actif", ["inchangé", "activer", "désactiver"])
+            role_opt = u3.selectbox("Rôle (réauth requise si modifié)", ["inchangé", "analyst", "admin"])
             reset_pw = st.text_input("Réinitialiser le mot de passe (optionnel, 12 car. min.)", type="password")
             if st.form_submit_button("Appliquer"):
                 payload: Dict[str, Any] = {}
@@ -587,6 +666,7 @@ def page_admin_audit() -> None:
     if not _guard_admin():
         return
     st.header("Journaux d'audit et d'accès RGPD")
+    render_subtitle("Traçabilité immuable des transitions d'alertes et des accès aux ressources sensibles.")
     t1, t2 = st.tabs(["Journal d'audit alertes (alert_events)", "Journal d'accès RGPD (access_log)"])
     with t1:
         ev = _call_api("GET", "/audit/alert-events")
@@ -602,62 +682,71 @@ def page_admin_settings() -> None:
     if not _guard_admin():
         return
     st.header("Seuils et capacité de l'équipe")
+    render_subtitle("Calibrage opérationnel des seuils de décision sans effet rétroactif sur les alertes passées.")
     _render_reauth_box("settings")
     cur = _call_api("GET", "/admin/settings")
     active = (cur or {}).get("active_settings") or {}
     low_cur = float(active.get("low_threshold", 0.98))
     high_cur = float(active.get("high_threshold", 0.99))
-    st.write(f"Version active : `{active.get('version')}` | seuil bas=`{low_cur:.6f}` | seuil haut=`{high_cur:.6f}`")
 
-    with st.form("sim_settings_form"):
-        low_val = st.number_input("Seuil bas (vérifier)", min_value=0.0001, max_value=0.9999, value=low_cur, format="%.6f")
-        high_val = st.number_input("Seuil haut (bloquer)", min_value=0.0001, max_value=0.9999, value=high_cur, format="%.6f")
-        n_analysts = st.number_input("Nombre d'analystes", min_value=1, value=2)
-        per_day = st.number_input("Alertes / analyste / jour", min_value=1, value=30)
-        sim_btn = st.form_submit_button("Simuler la capacité")
-    if sim_btn:
-        sim = _call_api(
-            "POST",
-            "/admin/settings/simulate",
-            json_body={
-                "low_threshold": low_val,
-                "high_threshold": high_val,
-                "analyst_count": int(n_analysts),
-                "alerts_per_analyst_day": int(per_day),
-            },
-        )
-        if sim:
-            st.json(sim)
+    render_key_value_cards([
+        ("Configuration active", f"v{active.get('version', '—')}", str(active.get("reason") or "Seuils en vigueur")),
+        ("Seuil bas (vérifier)", f"{low_cur:.6f}", "Déclenche une alerte à vérifier"),
+        ("Seuil haut (bloquer)", f"{high_cur:.6f}", "Déclenche un blocage simulé"),
+    ])
 
-    with st.form("apply_settings_form"):
-        apply_low = st.number_input("Nouveau seuil bas", min_value=0.0001, max_value=0.9999, value=low_cur, format="%.6f")
-        apply_high = st.number_input("Nouveau seuil haut", min_value=0.0001, max_value=0.9999, value=high_cur, format="%.6f")
-        reason = st.text_input("Motif obligatoire")
-        if st.form_submit_button("Appliquer les seuils", type="primary"):
-            res = _call_api(
+    col_sim, col_app = st.columns(2)
+    with col_sim:
+        with st.form("sim_settings_form"):
+            st.subheader("Simuler la capacité")
+            low_val = st.number_input("Seuil bas (vérifier)", min_value=0.0001, max_value=0.9999, value=low_cur, format="%.6f")
+            high_val = st.number_input("Seuil haut (bloquer)", min_value=0.0001, max_value=0.9999, value=high_cur, format="%.6f")
+            n_analysts = st.number_input("Nombre d'analystes", min_value=1, value=2)
+            per_day = st.number_input("Alertes / analyste / jour", min_value=1, value=30)
+            sim_btn = st.form_submit_button("Simuler la capacité", use_container_width=True)
+        if sim_btn:
+            sim = _call_api(
                 "POST",
-                "/admin/settings",
-                json_body={"low_threshold": apply_low, "high_threshold": apply_high, "reason": reason},
+                "/admin/settings/simulate",
+                json_body={
+                    "low_threshold": low_val,
+                    "high_threshold": high_val,
+                    "analyst_count": int(n_analysts),
+                    "alerts_per_analyst_day": int(per_day),
+                },
             )
-            if res:
-                st.success(f"Seuils appliqués (version {res['version']}).")
-                st.rerun()
+            if sim:
+                render_key_value_cards([
+                    ("Seuil bas proposé", f"{float(sim.get('proposed_low_threshold', low_val)):.6f}", None),
+                    ("Alertes / jour estimées", f"{float(sim.get('expected_alerts_per_day', 0.0)):.1f}", f"Capacité équipe : {int(n_analysts) * int(per_day)} / jour"),
+                    ("Précision validation", f"{float(sim.get('val_precision', 0.0)):.2%}" if sim.get("val_precision") is not None else "—", "Estimée sur validation"),
+                    ("Rappel validation", f"{float(sim.get('val_recall', 0.0)):.2%}" if sim.get("val_recall") is not None else "—", "Estimé sur validation"),
+                ])
+                with st.expander("Détails JSON de la simulation"):
+                    st.json(sim)
+
+    with col_app:
+        with st.form("apply_settings_form"):
+            st.subheader("Appliquer de nouveaux seuils")
+            apply_low = st.number_input("Nouveau seuil bas", min_value=0.0001, max_value=0.9999, value=low_cur, format="%.6f")
+            apply_high = st.number_input("Nouveau seuil haut", min_value=0.0001, max_value=0.9999, value=high_cur, format="%.6f")
+            reason = st.text_input("Motif obligatoire")
+            if st.form_submit_button("Appliquer les seuils", type="primary", use_container_width=True):
+                res = _call_api(
+                    "POST",
+                    "/admin/settings",
+                    json_body={"low_threshold": apply_low, "high_threshold": apply_high, "reason": reason},
+                )
+                if res:
+                    st.success(f"Seuils appliqués (version {res['version']}).")
+                    st.rerun()
 
 
 def page_admin_model() -> None:
     if not _guard_admin():
         return
-    st.markdown(
-        """
-        <style>
-        div[data-testid="stMetricValue"] { font-size: 1.25rem !important; line-height: 1.3 !important; }
-        div[data-testid="stMetricLabel"] { font-size: 0.82rem !important; }
-        div[data-testid="stMetricDelta"] { font-size: 0.78rem !important; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
     st.header("Modèle en production")
+    render_subtitle("Modèle unique verrouillé automatiquement sur la meilleure performance de validation (lecture seule).")
     info = _call_api("GET", "/model/info")
     if not info:
         return
@@ -715,6 +804,7 @@ def page_admin_drift() -> None:
     if not _guard_admin():
         return
     st.header("Surveillance du modèle (dérive & performance)")
+    render_subtitle("Suivi Evidently de la dérive des variables/scores et évolution journalière de la performance.")
     st.info(
         "La dérive des données (changement de distribution des variables ou des scores) "
         "n'est pas la dérive de performance (baisse du rappel ou de la précision) : "
@@ -724,54 +814,60 @@ def page_admin_drift() -> None:
 
     drift_data = _call_api("GET", "/admin/drift")
     reports = (drift_data or {}).get("reports", [])
-    st.subheader("Rapports de dérive Evidently")
-    if reports:
-        df_rep = pd.DataFrame([
-            {
-                "report_id": r["report_id"],
-                "date": r["created_at"],
-                "référence": r["reference_window"],
-                "fenêtre_courante": r["window_label"],
-                "part_en_dérive": f"{float(r['drifted_share']):.2%}",
-                "dérive_jeu": "OUI" if r["dataset_drift"] else "NON",
-                "dérive_scores": "OUI" if r["score_drift"] else "NON",
-                "rapport_html": r["report_path"],
-            }
-            for r in reports
-        ])
-        st.dataframe(df_rep, use_container_width=True, hide_index=True)
-    else:
-        st.info("Aucun rapport de dérive enregistré pour le moment.")
+    with st.container(border=True):
+        st.subheader("Rapports de dérive Evidently")
+        if reports:
+            df_rep = pd.DataFrame([
+                {
+                    "report_id": r["report_id"],
+                    "date": r["created_at"],
+                    "référence": r["reference_window"],
+                    "fenêtre_courante": r["window_label"],
+                    "part_en_dérive": f"{float(r['drifted_share']):.2%}",
+                    "dérive_jeu": "OUI" if r["dataset_drift"] else "NON",
+                    "dérive_scores": "OUI" if r["score_drift"] else "NON",
+                    "rapport_html": r["report_path"],
+                }
+                for r in reports
+            ])
+            st.dataframe(df_rep, use_container_width=True, hide_index=True)
+        else:
+            st.info("Aucun rapport de dérive enregistré pour le moment.")
 
     perf_data = _call_api("GET", "/admin/performance")
     perf_rows = (perf_data or {}).get("performance", [])
-    st.subheader("Évolution journalière du rappel et de la précision (étiquettes simulées)")
-    st.caption(f"Source des étiquettes : {(perf_data or {}).get('labels_note', 'étiquettes simulées')}")
-    if perf_rows:
-        perf_df = pd.DataFrame(perf_rows)
-        cols_chart = [c for c in ("recall", "precision") if c in perf_df.columns]
-        if cols_chart and "day_index" in perf_df.columns:
-            st.line_chart(perf_df.set_index("day_index")[cols_chart])
-        st.dataframe(perf_df, use_container_width=True, hide_index=True)
-    else:
-        st.info("Aucune métrique journalière disponible.")
+    with st.container(border=True):
+        st.subheader("Évolution journalière du rappel et de la précision (étiquettes simulées)")
+        st.caption(f"Source des étiquettes : {(perf_data or {}).get('labels_note', 'étiquettes simulées')}")
+        if perf_rows:
+            perf_df = pd.DataFrame(perf_rows)
+            cols_chart = [c for c in ("recall", "precision") if c in perf_df.columns]
+            if cols_chart and "day_index" in perf_df.columns:
+                st.line_chart(perf_df.set_index("day_index")[cols_chart])
+            st.dataframe(perf_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("Aucune métrique journalière disponible.")
 
 
 def page_admin_try() -> None:
     if not _guard_admin():
         return
     st.header("Banc d'essai (simulation sans écriture)")
+    render_subtitle("Testez le scoring et l'explicabilité TreeSHAP en direct sans écrire dans la base ni le lac de données.")
     scenario_name = st.selectbox("Scénario prédéfini (modifiable)", list(BANC_ESSAI_SCENARIOS.keys()))
     sc = BANC_ESSAI_SCENARIOS[scenario_name]
 
     with st.form("model_try_form"):
-        step = st.number_input("Step (heure simulée)", min_value=0, value=int(sc["step"]))
-        tx_type = st.selectbox("Type d'opération", ["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"], index=["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"].index(sc["type"]))
-        amount = st.number_input("Montant (unités monétaires)", min_value=0.0, value=float(sc["amount"]))
-        old_org = st.number_input("Ancien solde émetteur (unités monétaires)", min_value=0.0, value=float(sc["oldbalanceOrg"]))
-        new_org = st.number_input("Nouveau solde émetteur (unités monétaires)", min_value=0.0, value=float(sc["newbalanceOrig"]))
-        old_dest = st.number_input("Ancien solde destinataire (unités monétaires)", min_value=0.0, value=float(sc["oldbalanceDest"]))
-        new_dest = st.number_input("Nouveau solde destinataire (unités monétaires)", min_value=0.0, value=float(sc["newbalanceDest"]))
+        f1, f2, f3 = st.columns(3)
+        step = f1.number_input("Step (heure simulée)", min_value=0, value=int(sc["step"]))
+        tx_type = f2.selectbox("Type d'opération", ["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"], index=["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"].index(sc["type"]))
+        amount = f3.number_input("Montant (unités monétaires)", min_value=0.0, value=float(sc["amount"]))
+
+        b1, b2, b3, b4 = st.columns(4)
+        old_org = b1.number_input("Ancien solde émetteur (unités monétaires)", min_value=0.0, value=float(sc["oldbalanceOrg"]))
+        new_org = b2.number_input("Nouveau solde émetteur (unités monétaires)", min_value=0.0, value=float(sc["newbalanceOrig"]))
+        old_dest = b3.number_input("Ancien solde destinataire (unités monétaires)", min_value=0.0, value=float(sc["oldbalanceDest"]))
+        new_dest = b4.number_input("Nouveau solde destinataire (unités monétaires)", min_value=0.0, value=float(sc["newbalanceDest"]))
         run_try = st.form_submit_button("Évaluer la transaction", type="primary")
 
     if run_try:
@@ -797,17 +893,16 @@ def page_admin_try() -> None:
                 st.info(res["explanation_text"])
             top_feats = (res.get("explanation") or {}).get("top_features") or []
             if top_feats:
-                st.dataframe(pd.DataFrame(top_feats), use_container_width=True, hide_index=True)
+                render_shap_contributions(top_feats)
 
 
 def page_admin_bi() -> None:
     if not _guard_admin():
         return
     st.header("Tableau de bord métier (BI)")
-    st.caption(
-        "Équivalent intégré à Apache Superset sur le schéma PostgreSQL 'mart' (avec Grafana pour le suivi temps réel). "
-        "Les totaux globaux ci-dessous sont calculés sur les agrégats complets ; le détail factuel porte sur un échantillon de 10 000 transactions. "
-        "Toutes les sommes sont en unités monétaires."
+    render_subtitle(
+        "Équivalent intégré à Apache Superset sur le schéma PostgreSQL 'mart'. "
+        "Les totaux globaux utilisent les agrégats complets ; le détail factuel porte sur un échantillon de 10 000 transactions (en unités monétaires)."
     )
     data = _call_cached_admin_api("/admin/bi/overview")
     if not data:
@@ -822,48 +917,53 @@ def page_admin_bi() -> None:
 
     c1, c2 = st.columns(2)
     with c1:
-        st.subheader("Taux de fraude et montants exposés par type (agrégats complets)")
-        f_type = pd.DataFrame(data.get("fraud_by_type") or [])
-        if not f_type.empty:
-            st.bar_chart(f_type.set_index("type")["fraud_rate"])
-            st.dataframe(f_type, use_container_width=True, hide_index=True)
-        else:
-            st.info("Exportez le mart vers PostgreSQL (`python -m src.mart.export_mart_to_postgres`).")
+        with st.container(border=True):
+            st.subheader("Taux de fraude et montants exposés par type (agrégats complets)")
+            f_type = pd.DataFrame(data.get("fraud_by_type") or [])
+            if not f_type.empty:
+                st.bar_chart(f_type.set_index("type")["fraud_rate"], color="#2563eb")
+                st.dataframe(f_type, use_container_width=True, hide_index=True)
+            else:
+                st.info("Exportez le mart vers PostgreSQL (`python -m src.mart.export_mart_to_postgres`).")
     with c2:
-        st.subheader("Taux par tranche temporelle et type (Cube complet)")
-        cube = pd.DataFrame(data.get("cube_by_type_period") or [])
-        if not cube.empty:
-            cube["taux_fraude"] = cube["nb_frauds"] / cube["nb_transactions"].clip(lower=1)
-            st.dataframe(cube, use_container_width=True, hide_index=True)
-        else:
-            st.info("Aucune donnée de cube disponible dans le schéma `mart`.")
+        with st.container(border=True):
+            st.subheader("Taux par tranche temporelle et type (Cube complet)")
+            cube = pd.DataFrame(data.get("cube_by_type_period") or [])
+            if not cube.empty:
+                cube["taux_fraude"] = cube["nb_frauds"] / cube["nb_transactions"].clip(lower=1)
+                st.dataframe(cube, use_container_width=True, hide_index=True)
+            else:
+                st.info("Aucune donnée de cube disponible dans le schéma `mart`.")
 
     c3, c4 = st.columns(2)
     with c3:
-        st.subheader("Alertes par décision et statut")
-        al_sum = pd.DataFrame(data.get("alerts_summary") or [])
-        if not al_sum.empty:
-            st.dataframe(al_sum, use_container_width=True, hide_index=True)
-        else:
-            st.info("Aucune alerte enregistrée.")
+        with st.container(border=True):
+            st.subheader("Alertes par décision et statut")
+            al_sum = pd.DataFrame(data.get("alerts_summary") or [])
+            if not al_sum.empty:
+                st.dataframe(al_sum, use_container_width=True, hide_index=True)
+            else:
+                st.info("Aucune alerte enregistrée.")
     with c4:
-        st.subheader("Signalements traités et activité par analyste (ID uniquement)")
-        esc_d = pd.DataFrame(data.get("escalations_daily") or [])
-        if not esc_d.empty:
-            st.dataframe(esc_d, use_container_width=True, hide_index=True)
-        an_act = pd.DataFrame(data.get("analyst_activity") or [])
-        if not an_act.empty:
-            st.dataframe(an_act, use_container_width=True, hide_index=True)
-        if esc_d.empty and an_act.empty:
-            st.info("Aucun signalement ou activité analyste clôturée.")
+        with st.container(border=True):
+            st.subheader("Signalements traités et activité par analyste (ID uniquement)")
+            esc_d = pd.DataFrame(data.get("escalations_daily") or [])
+            if not esc_d.empty:
+                st.dataframe(esc_d, use_container_width=True, hide_index=True)
+            an_act = pd.DataFrame(data.get("analyst_activity") or [])
+            if not an_act.empty:
+                st.dataframe(an_act, use_container_width=True, hide_index=True)
+            if esc_d.empty and an_act.empty:
+                st.info("Aucun signalement ou activité analyste clôturée.")
 
-    st.subheader("Performance par jour (étiquettes simulées)")
-    perf = pd.DataFrame(data.get("model_performance") or [])
-    if not perf.empty:
-        st.line_chart(perf.set_index("day_index")[["precision", "recall"]])
-        st.dataframe(perf, use_container_width=True, hide_index=True)
-    else:
-        st.info("Aucune métrique journalière disponible.")
+    with st.container(border=True):
+        st.subheader("Performance par jour (étiquettes simulées)")
+        perf = pd.DataFrame(data.get("model_performance") or [])
+        if not perf.empty:
+            st.line_chart(perf.set_index("day_index")[["precision", "recall"]])
+            st.dataframe(perf, use_container_width=True, hide_index=True)
+        else:
+            st.info("Aucune métrique journalière disponible.")
 
     s_stats = data.get("sample_stats") or {}
     st.subheader("Détail transactions — échantillon de 10 000 transactions")
@@ -880,11 +980,13 @@ def page_admin_catalog() -> None:
     if not _guard_admin():
         return
     st.header("Catalogue des données")
+    render_subtitle("Inventaire et lignage des tables Delta Lake et PostgreSQL.")
     st.caption(
         "OpenMetadata n'est pas déployé dans cet environnement : catalogue léger généré automatiquement "
         "depuis Delta Lake, PostgreSQL et docs/data_dictionary.md."
     )
-    if st.button("Actualiser le catalogue"):
+    c_btn, _ = st.columns([1, 3])
+    if c_btn.button("Actualiser le catalogue", type="primary"):
         res = _call_api("POST", "/admin/catalog/refresh")
         if res:
             st.success(f"Catalogue actualisé ({res.get('tables_count', 0)} tables, {res.get('columns_count', 0)} colonnes).")
@@ -926,12 +1028,14 @@ def page_admin_governance() -> None:
     if not _guard_admin():
         return
     st.header("Gouvernance RGPD")
+    render_subtitle("Politique de rétention des couches Delta Lake, effacement pseudonymisé et journaux de conformité.")
     _render_reauth_box("governance")
     data = _call_api("GET", "/admin/governance", params={"limit": 100})
     if not data:
         return
 
-    st.caption(data.get("legal_basis") or "")
+    if data.get("legal_basis"):
+        st.caption(data["legal_basis"])
     policy = data.get("policy") or {}
     p1, p2, p3, p4 = st.columns(4)
     p1.metric("Rétention Bronze (jours)", policy.get("bronze_days", "-"))
@@ -939,41 +1043,45 @@ def page_admin_governance() -> None:
     p3.metric("Rétention Quarantaine (jours)", policy.get("quarantine_days", "-"))
     p4.metric("Rétention Rapports (jours)", policy.get("reports_days", "-"))
 
-    st.subheader("Politique de rétention et purge Delta")
-    b1, b2 = st.columns(2)
-    if b1.button("Simuler la rétention (DRY-RUN)"):
-        res = _call_api("POST", "/admin/governance/retention", json_body={"apply": False})
-        if res:
-            st.info(res.get("details", "Simulation effectuée."))
-            st.rerun()
-    apply_confirm = b2.checkbox("Confirmer la purge physique (DELETE + VACUUM)", key="retention_apply_chk")
-    if b2.button("Exécuter la rétention (--apply)"):
-        if not apply_confirm:
-            st.warning("Cochez la confirmation avant d'appliquer la purge.")
-        else:
-            res = _call_api("POST", "/admin/governance/retention", json_body={"apply": True})
-            if res:
-                st.success(res.get("details", "Purge appliquée."))
-                st.rerun()
-
-    st.subheader("Droit à l'effacement client")
-    st.caption(
-        "L'identifiant saisi n'est jamais journalisé ni stocké en clair (seule son empreinte SHA-256 est conservée). "
-        "Limite documentée : alert_events et escalation_events restent immuables dans PostgreSQL."
-    )
-    with st.form("rgpd_erase_form"):
-        cust_id = st.text_input("Identifiant client à effacer", type="password")
-        confirm_erase = st.checkbox("Je confirme l'effacement irréversible des couches Bronze/Silver/Gold/Mart et l'anonymisation des alertes.")
-        if st.form_submit_button("Effacer ce client"):
-            if not cust_id.strip():
-                st.error("Saisissez un identifiant client.")
-            elif not confirm_erase:
-                st.error("Cochez la case de confirmation.")
-            else:
-                res = _call_api("POST", "/admin/governance/erase", json_body={"customer_id": cust_id.strip()})
+    g_left, g_right = st.columns(2)
+    with g_left:
+        with st.container(border=True):
+            st.subheader("Politique de rétention et purge Delta")
+            b1, b2 = st.columns(2)
+            if b1.button("Simuler la rétention (DRY-RUN)", use_container_width=True):
+                res = _call_api("POST", "/admin/governance/retention", json_body={"apply": False})
                 if res:
-                    st.success(f"Effacement exécuté (empreinte {res.get('target_hash', '')[:16]}...).")
-                    st.json(res.get("affected_counts") or {})
+                    st.info(res.get("details", "Simulation effectuée."))
+                    st.rerun()
+            apply_confirm = b2.checkbox("Confirmer la purge physique (DELETE + VACUUM)", key="retention_apply_chk")
+            if b2.button("Exécuter la rétention (--apply)", use_container_width=True):
+                if not apply_confirm:
+                    st.warning("Cochez la confirmation avant d'appliquer la purge.")
+                else:
+                    res = _call_api("POST", "/admin/governance/retention", json_body={"apply": True})
+                    if res:
+                        st.success(res.get("details", "Purge appliquée."))
+                        st.rerun()
+
+    with g_right:
+        st.subheader("Droit à l'effacement client")
+        st.caption(
+            "L'identifiant saisi n'est jamais journalisé ni stocké en clair (seule son empreinte HMAC-SHA256 est conservée). "
+            "Limite documentée : alert_events et escalation_events restent immuables dans PostgreSQL."
+        )
+        with st.form("rgpd_erase_form"):
+            cust_id = st.text_input("Identifiant client à effacer", type="password")
+            confirm_erase = st.checkbox("Je confirme l'effacement irréversible des couches Bronze/Silver/Gold/Mart et l'anonymisation des alertes.")
+            if st.form_submit_button("Effacer ce client", type="primary"):
+                if not cust_id.strip():
+                    st.error("Saisissez un identifiant client.")
+                elif not confirm_erase:
+                    st.error("Cochez la case de confirmation.")
+                else:
+                    res = _call_api("POST", "/admin/governance/erase", json_body={"customer_id": cust_id.strip()})
+                    if res:
+                        st.success(f"Effacement exécuté (empreinte {res.get('target_hash', '')[:16]}...).")
+                        st.json(res.get("affected_counts") or {})
 
     st.subheader("Journal des opérations RGPD (`governance_events`)")
     ev_df = pd.DataFrame(data.get("events") or [])
@@ -992,6 +1100,7 @@ def page_admin_system_status() -> None:
     if not _guard_admin():
         return
     st.header("État du système")
+    render_subtitle("Santé en direct des microservices, voie rapide, modèle actif, dérive et exécutions batch.")
     data = _call_api("GET", "/admin/system-status")
     if not data:
         return
@@ -999,11 +1108,9 @@ def page_admin_system_status() -> None:
     st.subheader("Micro-services")
     svcs = data.get("services") or []
     if svcs:
-        cols = st.columns(min(3, len(svcs)))
-        for idx, s in enumerate(svcs):
-            st_lbl = "OK" if s.get("status") == "ok" else str(s.get("status", "—")).upper()
-            cols[idx % len(cols)].metric(str(s.get("service")), st_lbl, delta=str(s.get("detail") or ""), delta_color="off")
-        st.dataframe(pd.DataFrame(svcs), use_container_width=True, hide_index=True)
+        render_service_cards(svcs)
+        with st.expander("Vue tabulaire des microservices"):
+            st.dataframe(pd.DataFrame(svcs), use_container_width=True, hide_index=True)
 
     st.subheader("Voie rapide, modèle actif, alertes et stockage")
     mod = data.get("model") or {}
@@ -1039,29 +1146,31 @@ def page_admin_system_status() -> None:
 
     c_left, c_right = st.columns(2)
     with c_left:
-        st.subheader("Dernier rapport de dérive")
-        ld = data.get("latest_drift")
-        if ld:
-            st.write(
-                f"Fenêtre : `{ld.get('window_label')}` | "
-                f"Part en dérive : `{float(ld.get('drifted_share') or 0.0):.2%}` | "
-                f"Dérive jeu : `{'Oui' if ld.get('dataset_drift') else 'Non'}` | "
-                f"Date : `{ld.get('created_at')}`"
-            )
-        else:
-            st.info("Aucun rapport de dérive disponible.")
+        with st.container(border=True):
+            st.subheader("Dernier rapport de dérive")
+            ld = data.get("latest_drift")
+            if ld:
+                render_key_value_cards([
+                    ("Fenêtre", str(ld.get("window_label") or "—"), str(ld.get("created_at") or "")[:19]),
+                    ("Part en dérive", f"{float(ld.get('drifted_share') or 0.0):.2%}", "Variables Evidently"),
+                    ("Dérive jeu", "Oui" if ld.get("dataset_drift") else "Non", None),
+                ])
+            else:
+                st.info("Aucun rapport de dérive disponible.")
 
     with c_right:
-        st.subheader("Liens externes (lus depuis .env)")
-        links = data.get("links") or {}
-        if links.get("grafana_url"):
-            st.link_button("Ouvrir Grafana", links["grafana_url"])
-        if links.get("airflow_url"):
-            st.link_button("Ouvrir Airflow", links["airflow_url"])
-        if links.get("superset_url"):
-            st.link_button("Ouvrir Superset", links["superset_url"])
-        else:
-            st.caption("Superset : non déployé (voir la page « Tableau de bord métier (BI) »).")
+        with st.container(border=True):
+            st.subheader("Liens externes (lus depuis .env)")
+            links = data.get("links") or {}
+            l1, l2, l3 = st.columns(3)
+            if links.get("grafana_url"):
+                l1.link_button("Ouvrir Grafana", links["grafana_url"], use_container_width=True)
+            if links.get("airflow_url"):
+                l2.link_button("Ouvrir Airflow", links["airflow_url"], use_container_width=True)
+            if links.get("superset_url"):
+                l3.link_button("Ouvrir Superset", links["superset_url"], use_container_width=True)
+            else:
+                st.caption("Superset : non déployé (voir la page « Tableau de bord métier (BI) »).")
 
     st.subheader("Dernières exécutions du DAG / batch (`batch_runs`)")
     runs_df = pd.DataFrame(data.get("latest_batch_runs") or [])
@@ -1073,22 +1182,22 @@ def page_admin_system_status() -> None:
 
 def page_account() -> None:
     st.header("Mon compte")
+    render_subtitle("Informations personnelles, sécurité du mot de passe et gestion de session.")
     user = st.session_state["auth_user"]
     me_info = _call_auth("GET", "/auth/me") or user
-    st.write(
-        f"Identifiant : `{me_info.get('login', user['login'])}` | "
-        f"Nom affiché : `{me_info.get('display_name') or '—'}` | "
-        f"Rôle : `{me_info.get('role', user['role'])}`"
-    )
-    c_m1, c_m2 = st.columns(2)
-    c_m1.metric("Dernière connexion", str(me_info.get("last_login_at") or "—")[:19])
-    c_m2.metric("Mot de passe modifié", str(me_info.get("password_changed_at") or "—")[:19])
+    render_key_value_cards([
+        ("Identifiant", str(me_info.get("login", user["login"])), str(me_info.get("display_name") or "—")),
+        ("Rôle", str(me_info.get("role", user["role"])), "Attribution gérée côté serveur"),
+        ("Dernière connexion", str(me_info.get("last_login_at") or "—")[:19], None),
+        ("Mot de passe modifié", str(me_info.get("password_changed_at") or "—")[:19], None),
+    ])
 
     with st.form("change_pw_form"):
+        st.subheader("Modifier mon mot de passe")
         cur_pw = st.text_input("Mot de passe actuel", type="password")
         new_pw = st.text_input("Nouveau mot de passe (12 caractères min.)", type="password")
         confirm_pw = st.text_input("Confirmation", type="password")
-        if st.form_submit_button("Changer le mot de passe"):
+        if st.form_submit_button("Changer le mot de passe", type="primary"):
             if new_pw != confirm_pw:
                 st.error("Les deux mots de passe ne correspondent pas.")
             else:
@@ -1118,7 +1227,8 @@ def main() -> None:
         return
 
     with st.sidebar:
-        st.markdown(f"**{user['login']}** (`{user['role']}`)")
+        render_brand_header("Supervision fraude")
+        render_sidebar_user_card(user["login"], user["role"])
         if user["role"] == "admin":
             notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
             unread = notifs.get("unread_count", 0) if notifs else 0
@@ -1126,36 +1236,48 @@ def main() -> None:
             regs_pending = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
             pending_cnt = regs_pending.get("count", 0) if regs_pending else 0
             st.metric("Inscriptions en attente", pending_cnt)
-        if st.button("Se déconnecter"):
+        if st.button("Se déconnecter", use_container_width=True):
             _logout_and_clear("Déconnexion effectuée.")
             st.rerun()
 
     if user["role"] == "admin":
-        pages = [
-            st.Page(page_admin_dashboard, title="Tableau de bord", url_path="admin-dashboard"),
-            st.Page(page_admin_bi, title="Tableau de bord métier (BI)", url_path="admin-bi"),
-            st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations"),
-            st.Page(page_admin_alerts, title="Toutes les alertes", url_path="admin-alerts"),
-            st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations"),
-            st.Page(page_admin_users, title="Utilisateurs", url_path="admin-users"),
-            st.Page(page_admin_audit, title="Journaux d'audit et d'accès", url_path="admin-audit"),
-            st.Page(page_admin_settings, title="Seuils et capacité", url_path="admin-settings"),
-            st.Page(page_admin_model, title="Modèle", url_path="admin-model"),
-            st.Page(page_admin_drift, title="Surveillance du modèle", url_path="admin-drift"),
-            st.Page(page_admin_try, title="Banc d'essai", url_path="admin-try"),
-            st.Page(page_admin_catalog, title="Catalogue des données", url_path="admin-catalog"),
-            st.Page(page_admin_governance, title="Gouvernance", url_path="admin-governance"),
-            st.Page(page_admin_system_status, title="État du système", url_path="admin-system"),
-            st.Page(page_account, title="Mon compte", url_path="account"),
-        ]
+        pages = {
+            "Pilotage": [
+                st.Page(page_admin_dashboard, title="Tableau de bord", url_path="admin-dashboard", icon=":material/dashboard:"),
+                st.Page(page_admin_bi, title="Tableau de bord métier (BI)", url_path="admin-bi", icon=":material/analytics:"),
+                st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations", icon=":material/notification_important:"),
+                st.Page(page_admin_alerts, title="Toutes les alertes", url_path="admin-alerts", icon=":material/list_alt:"),
+            ],
+            "Modèle & ML": [
+                st.Page(page_admin_model, title="Modèle", url_path="admin-model", icon=":material/model_training:"),
+                st.Page(page_admin_settings, title="Seuils et capacité", url_path="admin-settings", icon=":material/tune:"),
+                st.Page(page_admin_drift, title="Surveillance du modèle", url_path="admin-drift", icon=":material/monitoring:"),
+                st.Page(page_admin_try, title="Banc d'essai", url_path="admin-try", icon=":material/science:"),
+            ],
+            "Accès & Gouvernance": [
+                st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations", icon=":material/person_add:"),
+                st.Page(page_admin_users, title="Utilisateurs", url_path="admin-users", icon=":material/manage_accounts:"),
+                st.Page(page_admin_audit, title="Journaux d'audit et d'accès", url_path="admin-audit", icon=":material/history:"),
+                st.Page(page_admin_catalog, title="Catalogue des données", url_path="admin-catalog", icon=":material/menu_book:"),
+                st.Page(page_admin_governance, title="Gouvernance", url_path="admin-governance", icon=":material/verified_user:"),
+                st.Page(page_admin_system_status, title="État du système", url_path="admin-system", icon=":material/dns:"),
+            ],
+            "Session": [
+                st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),
+            ],
+        }
     else:
-        pages = [
-            st.Page(page_analyst_alerts, title="Mes alertes", url_path="mes-alertes"),
-            st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements"),
-            st.Page(page_analyst_stats, title="Mes statistiques", url_path="mes-statistiques"),
-            st.Page(page_analyst_history, title="Mon historique", url_path="mon-historique"),
-            st.Page(page_account, title="Mon compte", url_path="account"),
-        ]
+        pages = {
+            "Traitement des alertes": [
+                st.Page(page_analyst_alerts, title="Mes alertes", url_path="mes-alertes", icon=":material/gpp_maybe:"),
+                st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
+            ],
+            "Suivi & Compte": [
+                st.Page(page_analyst_stats, title="Mes statistiques", url_path="mes-statistiques", icon=":material/bar_chart:"),
+                st.Page(page_analyst_history, title="Mon historique", url_path="mon-historique", icon=":material/history:"),
+                st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),
+            ],
+        }
 
     nav = st.navigation(pages)
     nav.run()
