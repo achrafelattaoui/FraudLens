@@ -798,31 +798,9 @@ def create_app(
         admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT analyst_id, login, display_name, role, status, active,
-                       failed_attempts, locked_until, last_login_at, must_change_password
-                FROM analysts
-                ORDER BY analyst_id ASC;
-                """
-            )
-            users_sec = [dict(r) for r in cur.fetchall()]
-            cur.execute(
-                """
-                SELECT COUNT(*)::int AS active_revocations
-                FROM revoked_tokens
-                WHERE expires_at > NOW();
-                """
-            )
-            rev_row = cur.fetchone() or {"active_revocations": 0}
         access_events = service.list_access_logs(conn, limit=150)
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_security_overview", resource="admin:security", result="autorisé")
         return {
-            "accounts": users_sec,
-            "locked_accounts": [u for u in users_sec if u.get("locked_until") is not None],
-            "failed_attempts_accounts": [u for u in users_sec if int(u.get("failed_attempts") or 0) > 0],
-            "active_revocations": int(rev_row.get("active_revocations", 0)),
             "access_logs": access_events,
         }
 

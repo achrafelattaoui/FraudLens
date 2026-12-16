@@ -700,13 +700,14 @@ def page_admin_dashboard() -> None:
         return
     st.header("Tableau de bord administrateur")
     st.caption("Supervision administrative : comptes utilisateurs, sécurité et état de la plateforme.")
+    sec_users = _call_auth("GET", "/admin/security/users")
     sec = _call_api("GET", "/admin/security/overview")
     sys_st = _call_api("GET", "/admin/system-status")
     notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
     regs = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
 
-    accounts = (sec or {}).get("accounts") or []
-    locked = (sec or {}).get("locked_accounts") or []
+    accounts = (sec_users or {}).get("accounts") or []
+    locked = (sec_users or {}).get("locked_accounts") or []
     svcs = (sys_st or {}).get("services") or []
     ok_svcs = sum(1 for s in svcs if s.get("status") == "ok")
 
@@ -957,22 +958,23 @@ def page_admin_security() -> None:
         return
     st.header("Gestion de la sécurité")
     st.caption("Supervision des connexions, tentatives échouées, comptes verrouillés, sessions révoquées et journaux d'activité.")
+    sec_users = _call_auth("GET", "/admin/security/users")
     sec = _call_api("GET", "/admin/security/overview")
-    if not sec:
+    if not sec_users and not sec:
         return
-    accounts = sec.get("accounts") or []
-    locked = sec.get("locked_accounts") or []
-    failed = sec.get("failed_attempts_accounts") or []
+    accounts = (sec_users or {}).get("accounts") or []
+    locked = (sec_users or {}).get("locked_accounts") or []
+    failed = (sec_users or {}).get("failed_attempts_accounts") or []
 
     s1, s2, s3, s4 = st.columns(4)
     s1.metric("Comptes enregistrés", len(accounts))
     s2.metric("Comptes verrouillés", len(locked))
     s3.metric("Comptes avec échecs", len(failed))
-    s4.metric("Jetons révoqués actifs", int(sec.get("active_revocations", 0)))
+    s4.metric("Jetons révoqués actifs", int((sec_users or {}).get("active_revocations", 0)))
 
     t1, t2, t3 = st.tabs(["Journal d'accès & sécurité (access_log)", "Comptes verrouillés & échecs", "Journal d'audit alertes (alert_events)"])
     with t1:
-        logs = sec.get("access_logs") or []
+        logs = (sec or {}).get("access_logs") or []
         if logs:
             st.dataframe(pd.DataFrame(logs), use_container_width=True, hide_index=True)
         else:

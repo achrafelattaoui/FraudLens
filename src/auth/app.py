@@ -539,6 +539,44 @@ def create_auth_app(
         _safe_log(conn, analyst_id=admin["analyst_id"], action="reject_registration", resource=f"registration:{target_id}", result="autorisé")
         return res
 
+    @app.get("/admin/security/users")
+    def admin_security_users_route(admin: Dict[str, Any] = Depends(require_admin), conn=Depends(get_db)):
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT analyst_id, login, display_name, role, status, active,
+                       failed_attempts, locked_until, last_login_at, must_change_password
+                FROM analysts
+                ORDER BY analyst_id ASC
+                """
+            )
+            cols = [d.name for d in cur.description]
+            raw_rows = cur.fetchall()
+            users_sec = [
+                dict(r) if isinstance(r, dict) else dict(zip(cols, r))
+                for r in raw_rows
+            ]
+            for row in users_sec:
+                for dt_col in ("locked_until", "last_login_at"):
+                    if hasattr(row.get(dt_col), "isoformat"):
+                        row[dt_col] = row[dt_col].isoformat()
+            cur.execute("SELECT COUNT(*)::int AS active_revocations FROM revoked_tokens WHERE expires_at > NOW()")
+            rev_row = cur.fetchone()
+            if rev_row is None:
+                active_revocations = 0
+            elif isinstance(rev_row, dict):
+                active_revocations = int(rev_row.get("active_revocations", 0) or 0)
+            else:
+                active_revocations = int(rev_row[0] or 0)
+        locked_accounts = [u for u in users_sec if u.get("locked_until")]
+        failed_accounts = [u for u in users_sec if int(u.get("failed_attempts") or 0) > 0]
+        return {
+            "accounts": users_sec,
+            "locked_accounts": locked_accounts,
+            "failed_attempts_accounts": failed_accounts,
+            "active_revocations": active_revocations,
+        }
+
     return app
 
 

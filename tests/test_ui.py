@@ -138,8 +138,10 @@ def test_streamlit_apptest_flows(monkeypatch):
             return {"notifications": [], "unread_count": 2}
         if path == "/admin/registrations":
             return {"registrations": [], "count": 1}
+        if path == "/admin/security/users":
+            return {"accounts": [{"active": True}], "locked_accounts": [], "failed_attempts_accounts": [], "active_revocations": 0}
         if path == "/admin/security/overview":
-            return {"accounts": [{"active": True}], "locked_accounts": [], "failed_attempts_accounts": [], "active_revocations": 0, "access_logs": []}
+            return {"access_logs": []}
         if path == "/admin/system-status":
             return {"services": [{"service": "PostgreSQL", "status": "ok", "detail": "Actif"}]}
         return {}

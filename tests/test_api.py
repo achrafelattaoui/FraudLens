@@ -648,8 +648,10 @@ def test_strict_analyst_admin_separation_routes(api_env):
         json={"step": 600, "type": "TRANSFER", "amount": 1000.0, "oldbalanceOrg": 1000.0, "newbalanceOrig": 0.0, "oldbalanceDest": 0.0, "newbalanceDest": 1000.0},
     ).status_code == 403
 
-    # Admin autorisé sur /admin/security/overview, analyste refusé (403)
+    # Admin autorisé sur /admin/security/overview et auth:/admin/security/users, analyste refusé (403)
     assert client.get("/admin/security/overview", headers=h_adm).status_code == 200
     assert client.get("/admin/security/overview", headers=h_an).status_code == 403
+    assert client.auth_client.get("/admin/security/users", headers=h_adm).status_code == 200
+    assert client.auth_client.get("/admin/security/users", headers=h_an).status_code == 403
 
 
