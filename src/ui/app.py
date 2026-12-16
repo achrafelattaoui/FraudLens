@@ -611,7 +611,7 @@ def page_analyst_models() -> None:
     if not _guard_analyst():
         return
     st.header("Analyse des modèles ML & SHAP")
-    st.caption("Comparaison de GBTClassifier, XGBoost, Isolation Forest, ANN et PCA, courbes et explications SHAP.")
+    st.caption("Modèle unique utilisé en production : XGBoost (@production), métriques détaillées et explications TreeSHAP.")
     info = _call_api("GET", "/analyst/models/info")
     bench = _call_api("GET", "/analyst/models/benchmark")
 
@@ -620,33 +620,20 @@ def page_analyst_models() -> None:
         st.subheader("Modèle retenu en production : XGBoost")
         render_key_value_cards([
             ("Algorithme", f"{info.get('algo', 'xgboost')} ({info.get('model_alias', 'production')} v{info.get('model_version', '—')})", f"{info.get('features_count', 13)} variables"),
-            ("PR-AUC Validation / Test", f"{float(m.get('val_pr_auc') or 0.0):.4f} / {float(m.get('test_pr_auc') or 0.0):.4f}", "Meilleur compromis streaming + SHAP"),
+            ("PR-AUC Validation / Test", f"{float(m.get('val_pr_auc') or 0.0):.4f} / {float(m.get('test_pr_auc') or 0.0):.4f}", "Modèle unique de production + SHAP"),
             ("Seuils actifs", f"{float(info.get('low_threshold') or 0.0):.6f} / {float(info.get('high_threshold') or 0.0):.6f}", f"v{info.get('settings_version', '—')}"),
         ])
 
     if not bench or not bench.get("available"):
-        st.info("Exécutez `python -m src.models.benchmark_study` pour générer la comparaison complète.")
         return
 
     df_all = pd.DataFrame(bench.get("models") or [])
-    if df_all.empty:
-        return
-
-    f1, f2 = st.columns([2, 1])
-    selected = f1.multiselect("Filtrer les modèles", options=df_all["model"].tolist(), default=df_all["model"].tolist(), key="an_bench_models")
-    metric_choice = f2.selectbox(
-        "Métrique à visualiser",
-        ["pr_auc", "roc_auc", "f1_score", "precision", "recall", "accuracy", "fpr", "fnr", "train_time_s", "inference_time_ms"],
-        key="an_bench_metric",
-    )
-    df_view = df_all[df_all["model"].isin(selected)] if selected else df_all
-    cols_show = ["rank", "model", "family", "precision", "recall", "f1_score", "roc_auc", "pr_auc", "fpr", "fnr", "train_time_s", "inference_time_ms"]
-    st.dataframe(df_view[[c for c in cols_show if c in df_view.columns]], use_container_width=True, hide_index=True)
-
-    with st.container(border=True):
-        st.subheader(f"Comparaison : {metric_choice}")
-        if not df_view.empty and metric_choice in df_view.columns:
-            st.bar_chart(df_view.set_index("model")[metric_choice], color="#2563EB")
+    if not df_all.empty and "model" in df_all.columns:
+        df_xgb = df_all[df_all["model"].astype(str).str.lower().str.contains("xgboost", na=False)]
+        if not df_xgb.empty:
+            st.subheader("Métriques détaillées de XGBoost")
+            cols_show = ["model", "family", "precision", "recall", "f1_score", "roc_auc", "pr_auc", "fpr", "fnr", "train_time_s", "inference_time_ms"]
+            st.dataframe(df_xgb[[c for c in cols_show if c in df_xgb.columns]], use_container_width=True, hide_index=True)
 
     shap_rows = bench.get("shap_importance_xgb") or []
     if shap_rows:
@@ -654,9 +641,12 @@ def page_analyst_models() -> None:
         shap_df = pd.DataFrame(shap_rows)
         st.bar_chart(shap_df.set_index("feature")["mean_abs_shap"], color="#2563EB")
 
-    fig_files = [p for p in (bench.get("figures") or []) if os.path.exists(p)]
+    fig_files = [
+        p for p in (bench.get("figures") or [])
+        if os.path.exists(p) and ("shap" in os.path.basename(p).lower() or "xgb" in os.path.basename(p).lower())
+    ]
     if fig_files:
-        with st.expander("Courbes ROC, Precision-Recall, Matrices de confusion et SHAP Summary"):
+        with st.expander("Graphiques SHAP (XGBoost)"):
             for fp in fig_files:
                 st.image(fp, use_container_width=True)
 
