@@ -604,7 +604,7 @@ def test_login_split_screen_and_password_toggle_ux(monkeypatch):
     monkeypatch.setattr("src.ui.client.api_request", lambda *a, **kw: {})
     at = AppTest.from_file("src/ui/app.py", default_timeout=15).run()
     assert any("Bienvenue sur FraudLens" in t.value for t in at.title)
-    assert any("La confiance commence par une détection intelligente." in str(m.value) for m in at.markdown)
+    assert any("La confiance commence par une détection intelligente." in str(c.value) for c in at.caption)
     assert len(at.toggle) >= 2
     # Basculer l'affichage du mot de passe analyste
     at.toggle(key="show_pw_analyst").set_value(True).run()

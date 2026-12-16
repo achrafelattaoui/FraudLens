@@ -144,20 +144,14 @@ def _call_auth(
 
 
 def _render_login_page() -> None:
-    left_col, right_col = st.columns([1.05, 1.0], gap="large")
+    _, center_col, _ = st.columns([1, 1.4, 1])
 
-    with left_col:
-        with st.container(border=True):
-            if LOGO_PATH.exists():
-                st.image(str(LOGO_PATH), width=56)
-            st.subheader("FraudLens")
-            st.caption("Détection et supervision des transactions financières")
-            st.markdown("**La confiance commence par une détection intelligente.**")
-
-    with right_col:
+    with center_col:
         with st.container(border=True, key="fl_login_auth_card"):
+            if LOGO_PATH.exists():
+                st.image(str(LOGO_PATH), width=48)
             st.title("Bienvenue sur FraudLens")
-            st.caption("Connectez-vous à votre espace sécurisé.")
+            st.caption("La confiance commence par une détection intelligente. Connectez-vous à votre espace sécurisé.")
             if st.session_state.get("auth_notice"):
                 st.warning(st.session_state.pop("auth_notice"))
 
@@ -271,15 +265,11 @@ def _render_login_page() -> None:
 
 def _render_force_password_change() -> None:
     user = st.session_state["auth_user"]
-    left_col, right_col = st.columns([1.05, 1.0], gap="large")
-    with left_col:
-        with st.container(border=True):
-            if LOGO_PATH.exists():
-                st.image(str(LOGO_PATH), width=56)
-            st.subheader("FraudLens")
-            st.caption("Sécurité du compte")
-    with right_col:
+    _, center_col, _ = st.columns([1, 1.4, 1])
+    with center_col:
         with st.container(border=True, key="fl_login_auth_card"):
+            if LOGO_PATH.exists():
+                st.image(str(LOGO_PATH), width=48)
             st.title("Changement de mot de passe obligatoire")
             st.info(
                 f"Bonjour {user['login']}. Votre mot de passe doit être modifié avant d'accéder à la plateforme (12 caractères minimum)."
