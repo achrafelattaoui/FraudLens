@@ -1000,55 +1000,35 @@ def page_admin_users() -> None:
 
     if st.session_state.get("show_add_user_panel"):
         with st.container(border=True):
-            st.subheader("Nouvel utilisateur")
-            add_role = st.segmented_control("Rôle", ["analyst", "admin"], default="analyst", key="add_user_role") or "analyst"
+            st.subheader("Nouvel analyste")
             with st.form("add_user_unified_form"):
                 c1, c2 = st.columns(2)
                 new_login = c1.text_input("Identifiant", placeholder="ex. prenom.nom")
                 new_name = c2.text_input("Nom affiché", placeholder="ex. Prénom Nom")
-                if add_role == "analyst":
-                    new_pw = st.text_input("Mot de passe initial (12 caractères min.)", type="password")
-                    must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
-                else:
-                    new_pw = ""
-                    must_chg = True
-                    st.caption("Un mot de passe temporaire aléatoire sera généré (réauthentification requise).")
+                new_pw = st.text_input("Mot de passe initial (12 caractères min.)", type="password")
+                must_chg = st.checkbox("Exiger le changement de mot de passe à la première connexion", value=True)
                 b_save, b_cancel = st.columns(2)
-                do_create = b_save.form_submit_button("Créer le compte", type="primary", use_container_width=True)
+                do_create = b_save.form_submit_button("Créer l'analyste", type="primary", use_container_width=True)
                 do_cancel = b_cancel.form_submit_button("Annuler", use_container_width=True)
             if do_cancel:
                 st.session_state["show_add_user_panel"] = False
                 st.rerun()
             if do_create:
-                if add_role == "analyst":
-                    res = _call_auth(
-                        "POST",
-                        "/admin/users",
-                        json_body={
-                            "login": new_login,
-                            "display_name": new_name or None,
-                            "password": new_pw,
-                            "role": "analyst",
-                            "must_change_password": must_chg,
-                        },
-                    )
-                    if res:
-                        st.session_state["show_add_user_panel"] = False
-                        st.success(f"Analyste '{res['login']}' créé.")
-                        st.rerun()
-                else:
-                    res = _call_auth(
-                        "POST",
-                        "/admin/users/admins",
-                        json_body={"login": new_login, "display_name": new_name or None},
-                    )
-                    if res:
-                        st.session_state["show_add_user_panel"] = False
-                        st.session_state["last_temp_admin_pw"] = {
-                            "login": res["user"]["login"],
-                            "password": res["temporary_password"],
-                        }
-                        st.rerun()
+                res = _call_auth(
+                    "POST",
+                    "/admin/users",
+                    json_body={
+                        "login": new_login,
+                        "display_name": new_name or None,
+                        "password": new_pw,
+                        "role": "analyst",
+                        "must_change_password": must_chg,
+                    },
+                )
+                if res:
+                    st.session_state["show_add_user_panel"] = False
+                    st.success(f"Analyste '{res['login']}' créé.")
+                    st.rerun()
 
     data = _call_auth("GET", "/admin/users")
     users = (data or {}).get("users") or []
@@ -1092,16 +1072,10 @@ def page_admin_users() -> None:
             with st.container(border=True):
                 st.subheader(f"Modifier : `{target['login']}` (#{edit_id})")
                 with st.form(f"edit_row_form_{edit_id}"):
-                    u1, u2 = st.columns(2)
-                    active_opt = u1.selectbox(
+                    active_opt = st.selectbox(
                         "Statut actif",
                         ["inchangé", "activer", "désactiver"],
                         key=f"edit_act_{edit_id}",
-                    )
-                    role_opt = u2.selectbox(
-                        "Rôle (réauth requise si modifié)",
-                        ["inchangé", "analyst", "admin"],
-                        key=f"edit_role_{edit_id}",
                     )
                     reset_pw = st.text_input("Nouveau mot de passe (optionnel, 12 car. min.)", type="password", key=f"edit_pw_{edit_id}")
                     s1, s2 = st.columns(2)
@@ -1114,8 +1088,6 @@ def page_admin_users() -> None:
                     payload: Dict[str, Any] = {}
                     if active_opt != "inchangé":
                         payload["active"] = active_opt == "activer"
-                    if role_opt != "inchangé":
-                        payload["role"] = role_opt
                     if reset_pw:
                         payload["reset_password"] = reset_pw
                     if payload:
