@@ -1031,32 +1031,30 @@ def page_admin_users() -> None:
                     st.rerun()
 
     data = _call_auth("GET", "/admin/users")
-    users = (data or {}).get("users") or []
+    all_users = (data or {}).get("users") or []
+    users = [u for u in all_users if u.get("role") != "admin"]
     if not users:
-        st.info("Aucun compte utilisateur trouvé.")
+        st.info("Aucun utilisateur trouvé.")
         return
 
     with st.container(border=True):
-        hdr = st.columns([0.7, 1.8, 2.0, 1.2, 1.2, 1.8])
+        hdr = st.columns([0.6, 1.8, 2.0, 1.2, 2.8])
         hdr[0].markdown("**ID**")
         hdr[1].markdown("**Identifiant**")
         hdr[2].markdown("**Nom affiché**")
-        hdr[3].markdown("**Rôle**")
-        hdr[4].markdown("**Statut**")
-        hdr[5].markdown("**Actions**")
+        hdr[3].markdown("**Statut**")
+        hdr[4].markdown("**Actions**")
         st.divider()
 
         for u in users:
             uid = int(u["analyst_id"])
-            row = st.columns([0.7, 1.8, 2.0, 1.2, 1.2, 1.8], vertical_alignment="center")
+            row = st.columns([0.6, 1.8, 2.0, 1.2, 2.8], vertical_alignment="center")
             row[0].write(uid)
             row[1].markdown(f"`{u['login']}`")
             row[2].write(u.get("display_name") or "—")
             with row[3]:
-                status_chip(str(u.get("role") or "analyst"))
-            with row[4]:
                 status_chip(str(u.get("status") or ("active" if u.get("active") else "disabled")))
-            with row[5]:
+            with row[4]:
                 a1, a2 = st.columns(2)
                 if a1.button("Modifier", key=f"btn_edit_u_{uid}", use_container_width=True):
                     st.session_state["editing_user_id"] = uid
