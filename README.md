@@ -261,6 +261,11 @@ Tous les composants de la plateforme s'exécutent en tant que modules Python :
   ```
   > **Sécurité en production** : en développement, l'API écoute uniquement sur `127.0.0.1` avec CORS restreint à `FRAUDLENS_UI_ORIGIN` (`http://127.0.0.1:8501`). **HTTPS (terminaison TLS devant l'API et l'interface) est obligatoire en production** pour protéger les identifiants et les jetons JWT en transit.
 
+* **Navigation et routes de l'interface Streamlit (`src/ui/pages/`)** :
+  - **Analyste (`3` pages)** : `Fraudes` (`/fraudes` — *À prendre · En cours · Signalées à l'administrateur · Terminées*), `Transactions` (`/transactions` — *Explorer · Tendances · Tester · Comprendre le modèle*), `Mon activité` (`/mon-activite`).
+  - **Administrateur (`5` pages)** : `Pilotage` (`/pilotage`), `Fraudes` (`/admin-fraudes`, badge `Fraudes (N)`), `Transactions` (`/admin-transactions`), `Équipe` (`/equipe`, badge `Équipe (N)`), `Plateforme` (`/plateforme` — *État du système · Modèle et dérive · Sécurité et journaux · Catalogue des données · Gouvernance RGPD*).
+  - **En-tête commun** : témoin d'état discret (`🟢`/`🟠`/`🔴`), bandeau de démonstration fermable une fois par session, et menu utilisateur (`st.popover`) pour le changement de mot de passe et la déconnexion. Chaque page ne calcule et n'appelle que la section sélectionnée (`st.segmented_control`).
+
 * **Scénario complet de démonstration (`scripts/demo.ps1`)** :
   ```powershell
   .\scripts\demo.ps1                        # démo standard (500 tx à 20 msg/s)

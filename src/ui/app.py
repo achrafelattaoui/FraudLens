@@ -29,6 +29,13 @@ from src.ui.charts import (
     render_precision_recall_chart,
     render_shap_importance_chart,
 )
+from src.ui.pages.activite import render_analyst_activity_page
+from src.ui.pages.common import render_top_bar
+from src.ui.pages.equipe import render_admin_team_page
+from src.ui.pages.fraudes import render_admin_frauds_page, render_analyst_frauds_page
+from src.ui.pages.pilotage import render_admin_pilotage_page
+from src.ui.pages.plateforme import render_admin_platform_page
+from src.ui.pages.transactions import render_transactions_page
 from src.ui.theme import (
     LOGO_PATH,
     alert_card,
@@ -1767,7 +1774,43 @@ def page_account() -> None:
         st.rerun()
 
 
+_ADMIN_PLATFORM_PAGE = None
+
+
+def nav_analyst_fraudes() -> None:
+    render_analyst_frauds_page(call_api_fn=_call_api)
+
+
+def nav_analyst_transactions() -> None:
+    render_transactions_page(role="analyst", call_api_fn=_call_api)
+
+
+def nav_analyst_activite() -> None:
+    render_analyst_activity_page(call_api_fn=_call_api)
+
+
+def nav_admin_pilotage() -> None:
+    render_admin_pilotage_page(call_api_fn=_call_api, platform_page=_ADMIN_PLATFORM_PAGE)
+
+
+def nav_admin_fraudes() -> None:
+    render_admin_frauds_page(call_api_fn=_call_api, call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_transactions() -> None:
+    render_transactions_page(role="admin", call_api_fn=_call_api)
+
+
+def nav_admin_equipe() -> None:
+    render_admin_team_page(call_api_fn=_call_api, call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_plateforme() -> None:
+    render_admin_platform_page(call_api_fn=_call_api, call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
+
+
 def main() -> None:
+    global _ADMIN_PLATFORM_PAGE
     token = st.session_state.get("auth_token")
     user = st.session_state.get("auth_user")
     if not token or not user or user.get("must_change_password"):
@@ -1777,58 +1820,30 @@ def main() -> None:
         ).run()
         return
 
-    with st.sidebar:
-        st.markdown(f"**{user['login']}**")
-        status_chip(user["role"])
-        render_health_indicator(ui_client.probe_services_health())
-        if ui_client.probe_demo_status():
-            st.badge("Environnement de démonstration", icon=":material/science:", color="blue")
-        if user["role"] == "admin":
-            notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
-            unread = notifs.get("unread_count", 0) if notifs else 0
-            st.metric("Signalements non lus", unread)
-            regs_pending = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
-            pending_cnt = regs_pending.get("count", 0) if regs_pending else 0
-            st.metric("Inscriptions en attente", pending_cnt)
-        if st.button("Se déconnecter", use_container_width=True):
-            _logout_and_clear("Déconnexion effectuée.")
-            st.rerun()
+    render_top_bar(user, call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
 
     if user["role"] == "admin":
-        pages = {
-            "Administration": [
-                st.Page(page_admin_dashboard, title="Tableau de bord", url_path="admin-dashboard", icon=":material/dashboard:"),
-                st.Page(page_admin_users, title="Utilisateurs", url_path="admin-users", icon=":material/manage_accounts:"),
-                st.Page(page_admin_registrations, title="Demandes d'inscription", url_path="admin-registrations", icon=":material/person_add:"),
-                st.Page(page_admin_security, title="Sécurité & Journaux", url_path="admin-security", icon=":material/security:"),
-                st.Page(page_admin_system_status, title="Administration plateforme", url_path="admin-system", icon=":material/dns:"),
-            ],
-            "Supervision & Gouvernance": [
-                st.Page(page_admin_escalations, title="Fraudes signalées", url_path="admin-escalations", icon=":material/notification_important:"),
-                st.Page(page_admin_settings, title="Seuils opérationnels", url_path="admin-settings", icon=":material/tune:"),
-                st.Page(page_admin_catalog, title="Catalogue des données", url_path="admin-catalog", icon=":material/menu_book:"),
-                st.Page(page_admin_governance, title="Gouvernance RGPD", url_path="admin-governance", icon=":material/verified_user:"),
-            ],
-            "Compte": [
-                st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),
-            ],
-        }
+        notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
+        unread = int((notifs or {}).get("unread_count", 0) or 0)
+        regs_pending = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
+        pending_cnt = int((regs_pending or {}).get("count", 0) or 0)
+
+        frauds_title = f"Fraudes ({unread})" if unread > 0 else "Fraudes"
+        team_title = f"Équipe ({pending_cnt})" if pending_cnt > 0 else "Équipe"
+        _ADMIN_PLATFORM_PAGE = st.Page(nav_admin_plateforme, title="Plateforme", url_path="plateforme", icon=":material/dns:")
+        pages = [
+            st.Page(nav_admin_pilotage, title="Pilotage", url_path="pilotage", icon=":material/dashboard:", default=True),
+            st.Page(nav_admin_fraudes, title=frauds_title, url_path="admin-fraudes", icon=":material/gpp_maybe:"),
+            st.Page(nav_admin_transactions, title="Transactions", url_path="admin-transactions", icon=":material/search:"),
+            st.Page(nav_admin_equipe, title=team_title, url_path="equipe", icon=":material/group:"),
+            _ADMIN_PLATFORM_PAGE,
+        ]
     else:
-        pages = {
-            "Analyse & Détection": [
-                st.Page(page_analyst_alerts, title="Mes alertes", url_path="mes-alertes", icon=":material/gpp_maybe:"),
-                st.Page(page_analyst_dashboard, title="Dashboard analytique", url_path="analyst-dashboard", icon=":material/dashboard:"),
-                st.Page(page_analyst_transactions, title="Analyse des transactions", url_path="analyst-transactions", icon=":material/search:"),
-                st.Page(page_analyst_models, title="Modèles ML & SHAP", url_path="analyst-models", icon=":material/model_training:"),
-                st.Page(page_analyst_try, title="Banc d'essai", url_path="analyst-try", icon=":material/science:"),
-            ],
-            "Suivi & Profil": [
-                st.Page(page_analyst_escalations, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
-                st.Page(page_analyst_stats, title="Mes statistiques", url_path="mes-statistiques", icon=":material/bar_chart:"),
-                st.Page(page_analyst_history, title="Mon historique", url_path="mon-historique", icon=":material/history:"),
-                st.Page(page_account, title="Mon compte", url_path="account", icon=":material/account_circle:"),
-            ],
-        }
+        pages = [
+            st.Page(nav_analyst_fraudes, title="Fraudes", url_path="fraudes", icon=":material/gpp_maybe:", default=True),
+            st.Page(nav_analyst_transactions, title="Transactions", url_path="transactions", icon=":material/search:"),
+            st.Page(nav_analyst_activite, title="Mon activité", url_path="mon-activite", icon=":material/bar_chart:"),
+        ]
 
     nav = st.navigation(pages)
     nav.run()

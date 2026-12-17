@@ -214,25 +214,16 @@ def allowed_page_keys_for_role(role: str) -> List[str]:
     """Retourne deux ensembles strictement disjoints de pages selon le rôle ('analyst' ou 'admin')."""
     if role == "admin":
         return [
-            "admin_dashboard",
-            "admin_users",
-            "admin_registrations",
-            "admin_security",
-            "admin_system",
-            "admin_escalations",
-            "admin_settings",
-            "admin_catalog",
-            "admin_governance",
-            "account",
+            "admin_pilotage",
+            "admin_fraudes",
+            "admin_transactions",
+            "admin_equipe",
+            "admin_plateforme",
         ]
     return [
-        "analyst_dashboard",
-        "analyst_models",
-        "analyst_alerts",
-        "analyst_escalations",
-        "analyst_stats",
-        "analyst_history",
-        "account",
+        "analyst_fraudes",
+        "analyst_transactions",
+        "analyst_activite",
     ]
 
 
