@@ -241,6 +241,7 @@ def _render_login_page() -> None:
                                 )
                                 st.session_state["auth_token"] = data["access_token"]
                                 st.session_state["auth_user"] = data["user"]
+                                st.session_state["_reset_to_home"] = True
                                 login_ok = True
                             except ApiServiceUnavailableError as exc:
                                 render_service_error_card(
@@ -338,6 +339,7 @@ def _render_login_page() -> None:
                                 )
                                 st.session_state["auth_token"] = data["access_token"]
                                 st.session_state["auth_user"] = data["user"]
+                                st.session_state["_reset_to_home"] = True
                                 adm_ok = True
                             except ApiServiceUnavailableError as exc:
                                 render_service_error_card(
@@ -1814,10 +1816,7 @@ def main() -> None:
     token = st.session_state.get("auth_token")
     user = st.session_state.get("auth_user")
     if not token or not user or user.get("must_change_password"):
-        st.navigation(
-            [st.Page(_render_auth_gate, title="Connexion", url_path="login")],
-            position="hidden",
-        ).run()
+        _render_auth_gate()
         return
 
     render_top_bar(user, call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
@@ -1846,6 +1845,8 @@ def main() -> None:
         ]
 
     nav = st.navigation(pages)
+    if st.session_state.pop("_reset_to_home", False):
+        st.switch_page(pages[0])
     nav.run()
 
 
