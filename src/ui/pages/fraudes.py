@@ -30,6 +30,31 @@ ADMIN_FRAUD_SECTIONS = [
     "Seuils d'alerte",
 ]
 
+_ALERTS_API_PAGE_LIMIT = 200
+_ALERTS_UI_PAGE_SIZE = 20
+
+
+def _fetch_all_alerts(
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+    *,
+    max_pages: int = 5,
+) -> Optional[List[Dict[str, Any]]]:
+    """Récupère les alertes par pages successives de 200 (au-delà de la limite API par requête)."""
+    all_rows: List[Dict[str, Any]] = []
+    for page_idx in range(max_pages):
+        offset = page_idx * _ALERTS_API_PAGE_LIMIT
+        params: Dict[str, Any] = {"limit": _ALERTS_API_PAGE_LIMIT}
+        if offset > 0:
+            params["offset"] = offset
+        data = call_api_fn("GET", "/alerts", params=params)
+        if data is None:
+            return None if page_idx == 0 else all_rows
+        chunk = data.get("alerts") or []
+        all_rows.extend(chunk)
+        if len(chunk) < _ALERTS_API_PAGE_LIMIT:
+            break
+    return all_rows
+
 
 def _render_alert_detail_panel(
     detail: Dict[str, Any],
@@ -128,10 +153,9 @@ def render_analyst_frauds_page(*, call_api_fn: Callable[..., Optional[Dict[str, 
 
         @st.fragment(run_every=5)
         def _alerts_queue_fragment() -> None:
-            data = call_api_fn("GET", "/alerts", params={"limit": 200})
-            if not data:
+            all_alerts = _fetch_all_alerts(call_api_fn)
+            if all_alerts is None:
                 return
-            all_alerts = data.get("alerts") or []
 
             k1, k2, k3 = st.columns(3)
             k1.metric("À prendre", pending_alerts_count(all_alerts))
@@ -143,10 +167,29 @@ def render_analyst_frauds_page(*, call_api_fn: Callable[..., Optional[Dict[str, 
                 empty_state("Aucune alerte dans cette file", f"Aucune alerte au statut « {target_status} ».")
                 return
 
-            for item in filtered[:10]:
+            total_filtered = len(filtered)
+            total_pages = max(1, (total_filtered + _ALERTS_UI_PAGE_SIZE - 1) // _ALERTS_UI_PAGE_SIZE)
+            page_key = f"alerts_page_{target_status}"
+            cur_page = min(max(1, int(st.session_state.get(page_key, 1))), total_pages)
+            st.session_state[page_key] = cur_page
+
+            if total_pages > 1:
+                p_prev, p_info, p_next = st.columns([1, 2, 1], vertical_alignment="center")
+                if p_prev.button("◀ Précédent", key=f"prev_{page_key}", disabled=(cur_page <= 1), use_container_width=True):
+                    st.session_state[page_key] = cur_page - 1
+                    st.rerun()
+                p_info.caption(f"Page {cur_page} / {total_pages} — {total_filtered} alerte(s)")
+                if p_next.button("Suivant ▶", key=f"next_{page_key}", disabled=(cur_page >= total_pages), use_container_width=True):
+                    st.session_state[page_key] = cur_page + 1
+                    st.rerun()
+
+            start = (cur_page - 1) * _ALERTS_UI_PAGE_SIZE
+            page_items = filtered[start : start + _ALERTS_UI_PAGE_SIZE]
+
+            for item in page_items:
                 alert_card(item)
 
-            alert_ids = [a["alert_id"] for a in filtered]
+            alert_ids = [a["alert_id"] for a in page_items]
             selected_id = st.selectbox(
                 "Sélectionner une alerte",
                 alert_ids,
@@ -154,7 +197,7 @@ def render_analyst_frauds_page(*, call_api_fn: Callable[..., Optional[Dict[str, 
                 format_func=lambda aid: next(
                     (
                         f"Alerte #{a['alert_id']} — {a['type']} ({format_um(a['amount'])}, score {float(a['score']):.3f})"
-                        for a in filtered
+                        for a in page_items
                         if a["alert_id"] == aid
                     ),
                     str(aid),
@@ -247,11 +290,10 @@ def render_admin_frauds_page(
                         st.rerun()
 
     elif section == "Toutes les alertes":
-        data = call_api_fn("GET", "/alerts", params={"limit": 200})
+        alerts = _fetch_all_alerts(call_api_fn)
         users_data = call_auth_fn("GET", "/admin/users")
-        if not data:
+        if alerts is None:
             return
-        alerts = data.get("alerts") or []
         f1, f2 = st.columns(2)
         st_filter = f1.selectbox("Filtrer par statut", ["tous", "nouvelle", "en_cours", "confirmée", "rejetée"], key="adm_al_st")
         dec_filter = f2.selectbox("Filtrer par décision", ["toutes", "bloquer simulé", "vérifier"], key="adm_al_dec")

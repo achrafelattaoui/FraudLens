@@ -453,6 +453,7 @@ def write_scores_to_delta(
     write_mode: str,
     batch_id: int,
     txn_app_id: str,
+    coalesce_single: bool = True,
 ) -> Tuple[int, float, float]:
     """Écrit les scores dans Delta et retourne (lignes_insérées, dedup_read_ms, commit_ms)."""
     from delta.tables import DeltaTable
@@ -460,10 +461,11 @@ def write_scores_to_delta(
     t_start = time.perf_counter()
     dedup_read_ms = 0.0
     n_rows = scores_spark_df.count() if write_mode == "merge" else None
+    write_df = scores_spark_df.coalesce(1) if coalesce_single else scores_spark_df
 
     if write_mode == "txn_idempotent":
         (
-            scores_spark_df.write.format("delta")
+            write_df.write.format("delta")
             .mode("append")
             .option("txnAppId", txn_app_id)
             .option("txnVersion", str(batch_id))
@@ -498,14 +500,14 @@ def write_scores_to_delta(
         t_after_read = time.perf_counter()
         dedup_read_ms = (t_after_read - t_start) * 1000.0
         filtered_df = (
-            scores_spark_df.filter(~F.col("transaction_id").isin(list(existing_ids)))
-            if existing_ids else scores_spark_df
+            write_df.filter(~F.col("transaction_id").isin(list(existing_ids)))
+            if existing_ids else write_df
         )
         filtered_df.write.format("delta").mode("append").save(scores_path)
         commit_ms = (time.perf_counter() - t_after_read) * 1000.0
         return -1, dedup_read_ms, commit_ms
 
-    scores_spark_df.write.format("delta").mode("append").save(scores_path)
+    write_df.write.format("delta").mode("append").save(scores_path)
     commit_ms = (time.perf_counter() - t_start) * 1000.0
     return -1, dedup_read_ms, commit_ms
 

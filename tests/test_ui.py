@@ -1013,6 +1013,27 @@ def test_section_isolation_zero_unselected_api_calls(monkeypatch):
     assert called_paths == []
 
 
+def test_alerts_pagination_beyond_200_limit():
+    """Vérifie que _fetch_all_alerts enchaîne les pages API au-delà de la limite de 200."""
+    from src.ui.pages.fraudes import _fetch_all_alerts
+
+    calls = []
+
+    def _mock_paginated(method, path, params=None, **kwargs):
+        calls.append(dict(params or {}))
+        offset = int((params or {}).get("offset", 0))
+        limit = int((params or {}).get("limit", 200))
+        total = 319
+        end = min(total, offset + limit)
+        return {"alerts": [{"alert_id": i + 1} for i in range(offset, end)], "count": end - offset}
+
+    rows = _fetch_all_alerts(_mock_paginated)
+    assert rows is not None
+    assert len(rows) == 319
+    assert calls == [{"limit": 200}, {"limit": 200, "offset": 200}]
+
+
+
 
 
 

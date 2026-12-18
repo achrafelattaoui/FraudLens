@@ -101,9 +101,10 @@ def get_spark(app_name: str = "FraudLens-SparkSession", shuffle_partitions: int 
         )
         .config("spark.sql.streaming.forceDeleteTempCheckpointLocation", "true")
         .config("spark.sql.session.timeZone", "UTC")
-        # Optimisations locales de shuffle et mémoire
+        # Optimisations locales de shuffle, snapshot Delta et mémoire
         .config("spark.sql.shuffle.partitions", str(eff_partitions))
         .config("spark.default.parallelism", str(eff_partitions))
+        .config("spark.databricks.delta.snapshotPartitions", str(eff_partitions))
         .config("spark.sql.execution.arrow.pyspark.enabled", "true")
         .config(
             "spark.sql.parquet.compression.codec",
