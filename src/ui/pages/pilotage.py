@@ -38,14 +38,16 @@ def render_admin_pilotage_page(
     unread = int((notifs or {}).get("unread_count", 0) or 0)
     exposed_um = float(gt.get("fraud_amount", 0.0) or 0.0)
 
-    # 6 indicateurs au plus
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Transactions", format_int(k.get("total_transactions", 0)))
-    c2.metric("Taux de fraude", f"{float(k.get('fraud_rate_pct', 0.0)):.4f} %")
-    c3.metric("Montant exposé", format_um(exposed_um))
-    c4.metric("Alertes à prendre", format_int(k.get("alerts_to_take", 0)))
-    c5.metric("Signalements non lus", format_int(unread))
-    c6.metric("Délai moyen", f"{float(k.get('avg_handling_minutes', 0.0)):.1f} min")
+    # 6 indicateurs au plus (2 rangées de 3 colonnes pour éviter toute troncature)
+    r1c1, r1c2, r1c3 = st.columns(3)
+    r1c1.metric("Transactions", format_int(k.get("total_transactions", 0)))
+    r1c2.metric("Taux de fraude", f"{float(k.get('fraud_rate_pct', 0.0)):.4f} %")
+    r1c3.metric("Montant exposé", format_um(exposed_um))
+
+    r2c1, r2c2, r2c3 = st.columns(3)
+    r2c1.metric("Alertes à prendre", format_int(k.get("alerts_to_take", 0)))
+    r2c2.metric("Signalements non lus", format_int(unread))
+    r2c3.metric("Délai moyen", f"{float(k.get('avg_handling_minutes', 0.0)):.1f} min")
 
     # 2 graphiques
     g1, g2 = st.columns(2)
