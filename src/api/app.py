@@ -11,6 +11,7 @@ Choix de sécurité documenté :
 """
 
 from contextlib import contextmanager
+import logging
 import os
 import shutil
 from typing import Any, Callable, Dict, List, Optional
@@ -246,8 +247,8 @@ def create_app(
     def _safe_log(conn, *, analyst_id: Optional[int], action: str, resource: str, result: str) -> None:
         try:
             service.log_access(conn, analyst_id=analyst_id, action=action, resource=resource, result=result)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Readiness check failed: %s", exc)
 
     def get_current_user(
         credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -1121,8 +1122,8 @@ def create_app(
                         )
                         model_version = str(mv.version)
                         model_ok = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Readiness check failed: %s", exc)
         if not pg_ok or not model_ok:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
