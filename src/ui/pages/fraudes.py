@@ -373,3 +373,259 @@ def render_admin_frauds_page(
                     if res:
                         st.success(f"Seuils enregistrés (v{res['version']}).")
                         st.rerun()
+
+
+def render_analyst_alerts_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Mes alertes (Analyste) : 2 vues (À prendre / En cours), seule la vue choisie est calculée."""
+    user = st.session_state.get("auth_user")
+    ok, msg = ensure_analyst_role(user)
+    if not ok:
+        st.error(msg)
+        return
+    assert user is not None
+
+    st.header("Mes alertes")
+    st.caption("Traitez les alertes prioritaires par ordre de score et consultez leurs explications TreeSHAP.")
+    section = render_section_selector(["À prendre", "En cours"], session_key="analyst_frauds_section")
+    target_status = "nouvelle" if section == "À prendre" else "en_cours"
+
+    @st.fragment(run_every=5)
+    def _alerts_queue_fragment() -> None:
+        all_alerts = _fetch_all_alerts(call_api_fn)
+        if all_alerts is None:
+            return
+
+        k1, k2, k3 = st.columns(3)
+        k1.metric("À prendre", pending_alerts_count(all_alerts))
+        k2.metric("En cours", in_progress_alerts_count(all_alerts))
+        k3.metric("Traitées aujourd'hui", treated_today_count(all_alerts))
+
+        filtered = [a for a in all_alerts if a.get("status") == target_status]
+        if not filtered:
+            empty_state("Aucune alerte dans cette file", f"Aucune alerte au statut « {target_status} ».")
+            return
+
+        total_filtered = len(filtered)
+        total_pages = max(1, (total_filtered + _ALERTS_UI_PAGE_SIZE - 1) // _ALERTS_UI_PAGE_SIZE)
+        page_key = f"alerts_page_{target_status}"
+        cur_page = min(max(1, int(st.session_state.get(page_key, 1))), total_pages)
+        st.session_state[page_key] = cur_page
+
+        if total_pages > 1:
+            p_prev, p_info, p_next = st.columns([1, 2, 1], vertical_alignment="center")
+            if p_prev.button("◀ Précédent", key=f"prev_{page_key}", disabled=(cur_page <= 1), use_container_width=True):
+                st.session_state[page_key] = cur_page - 1
+                st.rerun()
+            p_info.caption(f"Page {cur_page} / {total_pages} — {total_filtered} alerte(s)")
+            if p_next.button("Suivant ▶", key=f"next_{page_key}", disabled=(cur_page >= total_pages), use_container_width=True):
+                st.session_state[page_key] = cur_page + 1
+                st.rerun()
+
+        start = (cur_page - 1) * _ALERTS_UI_PAGE_SIZE
+        page_items = filtered[start : start + _ALERTS_UI_PAGE_SIZE]
+        for item in page_items:
+            alert_card(item)
+
+        alert_ids = [a["alert_id"] for a in page_items]
+        selected_id = st.selectbox(
+            "Sélectionner une alerte",
+            alert_ids,
+            key=f"sel_alert_{target_status}",
+            format_func=lambda aid: next(
+                (
+                    f"Alerte #{a['alert_id']} — {a['type']} ({format_um(a['amount'])}, score {float(a['score']):.3f})"
+                    for a in page_items
+                    if a["alert_id"] == aid
+                ),
+                str(aid),
+            ),
+        )
+        detail = call_api_fn("GET", f"/alerts/{selected_id}")
+        if detail:
+            _render_alert_detail_panel(detail, user_login=user["login"], call_api_fn=call_api_fn)
+
+    _alerts_queue_fragment()
+
+
+def render_analyst_escalations_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Mes signalements (Analyste)."""
+    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Mes signalements")
+    st.caption("Suivez le statut et la décision de l'administrateur sur vos alertes signalées.")
+    data = call_api_fn("GET", "/escalations/mine")
+    if not data:
+        return
+    rows = data.get("escalations") or []
+    if not rows:
+        empty_state("Aucun signalement", "Vous n'avez aucun signalement transmis à l'administrateur.")
+        return
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+
+def render_analyst_history_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Mon historique (Analyste)."""
+    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Mon historique")
+    st.caption("Historique personnel de vos alertes confirmées ou rejetées.")
+    data = call_api_fn("GET", "/history/me")
+    if not data:
+        return
+    rows = data.get("history") or []
+    if not rows:
+        empty_state("Aucune décision terminée", "Votre historique personnel est vide.")
+        return
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+
+def render_admin_escalations_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Fraudes signalées (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Fraudes signalées")
+    st.caption("Traitez les signalements transmis par les analystes et clôturez-les avec décision motivée.")
+    st.session_state["admin_frauds_section"] = "Signalées"
+    notifs = call_api_fn("GET", "/admin/notifications", params={"unread_only": True})
+    if notifs and int(notifs.get("unread_count", 0) or 0) > 0:
+        st.info(f"{notifs['unread_count']} notification(s) de signalement non lue(s).")
+    esc_data = call_api_fn("GET", "/admin/escalations")
+    if not esc_data:
+        return
+    escalations = esc_data.get("escalations") or []
+    if not escalations:
+        empty_state("Aucun signalement", "Aucune fraude signalée par les analystes.")
+        return
+    st.dataframe(pd.DataFrame(escalations), use_container_width=True, hide_index=True)
+    open_escs = [e for e in escalations if e.get("status") != "traitée"]
+    if open_escs:
+        esc_id = st.selectbox(
+            "Signalement à traiter",
+            [e["escalation_id"] for e in open_escs],
+            format_func=lambda eid: next(
+                (f"#{e['escalation_id']} — alerte #{e['alert_id']} ({e['reason']}, {e['status']})" for e in open_escs if e["escalation_id"] == eid),
+                str(eid),
+            ),
+        )
+        decision = st.selectbox("Décision finale", ["blocage_confirmé", "classée_sans_suite", "à_investiguer"])
+        comment = st.text_input("Commentaire administratif (obligatoire)")
+        c1, c2 = st.columns(2)
+        if c1.button("Prendre en charge le signalement", use_container_width=True):
+            res = call_api_fn("POST", f"/admin/escalations/{esc_id}/handle", json_body={"action": "take"})
+            if res:
+                st.success("Signalement pris en charge.")
+                st.rerun()
+        if c2.button("Clôturer le signalement", type="primary", use_container_width=True):
+            if not comment.strip():
+                st.error("Un commentaire administratif est obligatoire pour clôturer.")
+            else:
+                res = call_api_fn(
+                    "POST",
+                    f"/admin/escalations/{esc_id}/handle",
+                    json_body={"action": "close", "admin_decision": decision, "admin_comment": comment},
+                )
+                if res:
+                    st.success("Signalement clôturé.")
+                    st.rerun()
+
+
+def render_admin_all_alerts_page(
+    *,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+    call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
+) -> None:
+    """Page Toutes les alertes (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Toutes les alertes")
+    st.caption("Vue globale des alertes, filtrage par statut/décision et réaffectation.")
+    alerts = _fetch_all_alerts(call_api_fn)
+    users_data = call_auth_fn("GET", "/admin/users")
+    if alerts is None:
+        return
+    f1, f2 = st.columns(2)
+    st_filter = f1.selectbox("Filtrer par statut", ["tous", "nouvelle", "en_cours", "confirmée", "rejetée"], key="adm_all_al_st")
+    dec_filter = f2.selectbox("Filtrer par décision", ["toutes", "bloquer simulé", "vérifier"], key="adm_all_al_dec")
+    rows = [
+        a for a in alerts
+        if (st_filter == "tous" or a.get("status") == st_filter)
+        and (dec_filter == "toutes" or a.get("decision") == dec_filter)
+    ]
+    if rows:
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    else:
+        empty_state("Aucune alerte", "Aucune alerte ne correspond à ces filtres.")
+    if alerts and users_data:
+        active_analysts = [u["login"] for u in (users_data.get("users") or []) if u.get("active") and u.get("role") == "analyst"]
+        if active_analysts:
+            with st.form("reassign_all_form"):
+                st.subheader("Réaffecter une alerte")
+                r1, r2 = st.columns(2)
+                aid = r1.selectbox("Alerte à réaffecter", [a["alert_id"] for a in alerts])
+                target = r2.selectbox("Nouvel analyste", active_analysts)
+                st.caption("RGPD : ne saisissez aucun identifiant ou nom dans les commentaires libres.")
+                comment = st.text_input("Motif (optionnel)")
+                if st.form_submit_button("Réaffecter", type="primary"):
+                    res = call_api_fn("POST", f"/alerts/{aid}/reassign", json_body={"analyst": target, "comment": comment or None})
+                    if res:
+                        st.success("Alerte réaffectée.")
+                        st.rerun()
+
+
+def render_admin_thresholds_page(
+    *,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+    reauth_box_fn: Callable[[str], None],
+) -> None:
+    """Page Seuils opérationnels (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Seuils opérationnels")
+    st.caption("Simulez l'impact des seuils sur la charge équipe et appliquez une nouvelle version.")
+    reauth_box_fn("settings")
+    current = call_api_fn("GET", "/admin/settings")
+    if current:
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Version active", f"v{current['version']}")
+        c2.metric("Seuil bas (vérifier)", f"{float(current['low_threshold']):.6f}")
+        c3.metric("Seuil haut (bloquer)", f"{float(current['high_threshold']):.6f}")
+    st.subheader("Simuler l'impact sur la capacité de l'équipe")
+    with st.form("sim_thresh_page_form"):
+        s1, s2 = st.columns(2)
+        low_s = s1.number_input("Seuil bas simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("low_threshold", 0.0004)), format="%.6f")
+        high_s = s2.number_input("Seuil haut simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("high_threshold", 0.8005)), format="%.6f")
+        s3, s4 = st.columns(2)
+        n_analysts = s3.number_input("Nombre d'analystes", min_value=1, value=2)
+        cap_day = s4.number_input("Alertes / analyste / jour", min_value=1, value=30)
+        if st.form_submit_button("Simuler"):
+            sim = call_api_fn(
+                "POST",
+                "/admin/settings/simulate",
+                json_body={"low_threshold": low_s, "high_threshold": high_s, "analyst_count": int(n_analysts), "alerts_per_analyst_day": int(cap_day)},
+            )
+            if sim:
+                st.json(sim)
+    st.subheader("Appliquer de nouveaux seuils (réauthentification requise)")
+    with st.form("apply_thresh_page_form"):
+        a1, a2 = st.columns(2)
+        low_a = a1.number_input("Nouveau seuil bas", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("low_threshold", 0.0004)), format="%.6f")
+        high_a = a2.number_input("Nouveau seuil haut", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("high_threshold", 0.8005)), format="%.6f")
+        reason = st.text_input("Motif de modification (obligatoire)")
+        if st.form_submit_button("Appliquer les seuils", type="primary"):
+            if not reason.strip():
+                st.error("Un motif est obligatoire.")
+            else:
+                res = call_api_fn("POST", "/admin/settings", json_body={"low_threshold": low_a, "high_threshold": high_a, "reason": reason})
+                if res:
+                    st.success(f"Seuils enregistrés (v{res['version']}).")
+                    st.rerun()

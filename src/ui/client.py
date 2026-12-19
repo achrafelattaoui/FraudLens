@@ -215,15 +215,32 @@ def allowed_page_keys_for_role(role: str) -> List[str]:
     if role == "admin":
         return [
             "admin_pilotage",
-            "admin_fraudes",
-            "admin_transactions",
-            "admin_equipe",
-            "admin_plateforme",
+            "admin_etat_systeme",
+            "admin_modele_derive",
+            "admin_fraudes_signalees",
+            "admin_toutes_alertes",
+            "admin_seuils_operationnels",
+            "admin_explorer_transactions",
+            "admin_tendances_fraude",
+            "admin_gestion_donnees",
+            "admin_utilisateurs",
+            "admin_demandes_inscription",
+            "admin_activite_equipe",
+            "admin_securite_journaux",
+            "admin_catalogue_donnees",
+            "admin_conformite_rgpd",
+            "admin_mon_compte",
         ]
     return [
-        "analyst_fraudes",
-        "analyst_transactions",
-        "analyst_activite",
+        "analyst_mes_alertes",
+        "analyst_mes_signalements",
+        "analyst_mon_historique",
+        "analyst_explorer_transactions",
+        "analyst_tendances_fraude",
+        "analyst_comprendre_modele",
+        "analyst_banc_dessai",
+        "analyst_mon_activite",
+        "analyst_mon_compte",
     ]
 
 

@@ -26,6 +26,7 @@ def render_admin_pilotage_page(
         st.error(msg)
         return
     st.header("Pilotage")
+    st.caption("Synthèse globale de l'activité, de la charge équipe et des alertes.")
 
     dash = call_api_fn("GET", "/admin/dashboard")
     notifs = call_api_fn("GET", "/admin/notifications", params={"unread_only": True})

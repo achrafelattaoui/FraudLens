@@ -19,19 +19,36 @@ def test_role_navigation_excludes_admin_pages_for_analyst():
     analyst_pages = allowed_page_keys_for_role("analyst")
     assert not any(p.startswith("admin_") for p in analyst_pages)
     assert analyst_pages == [
-        "analyst_fraudes",
-        "analyst_transactions",
-        "analyst_activite",
+        "analyst_mes_alertes",
+        "analyst_mes_signalements",
+        "analyst_mon_historique",
+        "analyst_explorer_transactions",
+        "analyst_tendances_fraude",
+        "analyst_comprendre_modele",
+        "analyst_banc_dessai",
+        "analyst_mon_activite",
+        "analyst_mon_compte",
     ]
 
     admin_pages = allowed_page_keys_for_role("admin")
     assert not any(p.startswith("analyst_") for p in admin_pages)
     assert admin_pages == [
         "admin_pilotage",
-        "admin_fraudes",
-        "admin_transactions",
-        "admin_equipe",
-        "admin_plateforme",
+        "admin_etat_systeme",
+        "admin_modele_derive",
+        "admin_fraudes_signalees",
+        "admin_toutes_alertes",
+        "admin_seuils_operationnels",
+        "admin_explorer_transactions",
+        "admin_tendances_fraude",
+        "admin_gestion_donnees",
+        "admin_utilisateurs",
+        "admin_demandes_inscription",
+        "admin_activite_equipe",
+        "admin_securite_journaux",
+        "admin_catalogue_donnees",
+        "admin_conformite_rgpd",
+        "admin_mon_compte",
     ]
 
     ok_a, _ = ensure_analyst_role({"login": "alice", "role": "analyst"})
@@ -127,7 +144,7 @@ def test_streamlit_apptest_flows(monkeypatch):
     }
     at_an.run()
     assert not any("Fraudes signalées" in str(m.value) for m in at_an.markdown)
-    assert any("Fraudes" in h.value for h in at_an.header)
+    assert any("Mes alertes" in h.value for h in at_an.header)
 
     # 4. Session admin -> tableau de bord administratif + notifications
     def _mock_admin_api(method, path, **kwargs):
@@ -413,7 +430,7 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
     at_login.text_input[1].set_value("NewAnalystStrong!2026").run()
     at_login.button[0].click().run()
     assert state["must_change"] is False
-    assert any("Fraudes" in h.value for h in at_login.header)
+    assert any("Mes alertes" in h.value for h in at_login.header)
 
     # 2. Prise + confirmation de fraude de l'alerte #42 par l'analyste
     take_btns = [b for b in at_login.button if "Prendre en charge cette alerte" in b.label]
@@ -916,13 +933,34 @@ def test_new_navigation_badges_and_strict_rbac(monkeypatch):
     from streamlit.testing.v1 import AppTest
     from src.ui.client import allowed_page_keys_for_role
 
-    assert allowed_page_keys_for_role("analyst") == ["analyst_fraudes", "analyst_transactions", "analyst_activite"]
+    assert allowed_page_keys_for_role("analyst") == [
+        "analyst_mes_alertes",
+        "analyst_mes_signalements",
+        "analyst_mon_historique",
+        "analyst_explorer_transactions",
+        "analyst_tendances_fraude",
+        "analyst_comprendre_modele",
+        "analyst_banc_dessai",
+        "analyst_mon_activite",
+        "analyst_mon_compte",
+    ]
     assert allowed_page_keys_for_role("admin") == [
         "admin_pilotage",
-        "admin_fraudes",
-        "admin_transactions",
-        "admin_equipe",
-        "admin_plateforme",
+        "admin_etat_systeme",
+        "admin_modele_derive",
+        "admin_fraudes_signalees",
+        "admin_toutes_alertes",
+        "admin_seuils_operationnels",
+        "admin_explorer_transactions",
+        "admin_tendances_fraude",
+        "admin_gestion_donnees",
+        "admin_utilisateurs",
+        "admin_demandes_inscription",
+        "admin_activite_equipe",
+        "admin_securite_journaux",
+        "admin_catalogue_donnees",
+        "admin_conformite_rgpd",
+        "admin_mon_compte",
     ]
 
     def _mock_nav(method, path, **kwargs):
@@ -1031,6 +1069,133 @@ def test_alerts_pagination_beyond_200_limit():
     assert rows is not None
     assert len(rows) == 319
     assert calls == [{"limit": 200}, {"limit": 200, "offset": 200}]
+
+
+def test_all_25_pages_render_and_rbac_strict(monkeypatch):
+    """Vérifie que les 9 pages analyste + 16 pages admin s'affichent sans erreur et que le RBAC bloque tout accès croisé."""
+    from streamlit.testing.v1 import AppTest
+
+    def _mock_all(method, path, **kwargs):
+        if path == "/alerts":
+            return {"alerts": [], "count": 0}
+        if path == "/escalations/mine":
+            return {"escalations": []}
+        if path == "/history/me":
+            return {"history": []}
+        if path == "/stats/me":
+            return {"confirmees": 0, "rejetees": 0}
+        if path in ("/analyst/analytics", "/admin/bi/overview"):
+            return {"bi": {"global_totals": {"fraud_amount": 0.0}, "fraud_by_type": [], "fact_sample_preview": []}, "global_totals": {"fraud_amount": 0.0}, "fraud_by_type": [], "fact_sample_preview": []}
+        if path == "/analyst/models/benchmark":
+            return {"shap_importance_xgb": []}
+        if path == "/model/info":
+            return {"algo": "xgboost", "model_alias": "production", "model_version": "3", "features_count": 13, "low_threshold": 0.0004, "high_threshold": 0.8, "metrics": {"val_pr_auc": 1.0, "test_pr_auc": 0.98}}
+        if path == "/admin/dashboard":
+            return {"kpis": {"total_transactions": 100, "fraud_rate_pct": 1.0, "alerts_to_take": 0, "avg_handling_minutes": 1.0}, "alerts_by_day_decision": [], "analyst_workload": []}
+        if path == "/admin/notifications":
+            return {"notifications": [], "unread_count": 0}
+        if path == "/admin/escalations":
+            return {"escalations": []}
+        if path == "/admin/settings":
+            return {"version": 2, "low_threshold": 0.0004, "high_threshold": 0.8}
+        if path == "/admin/users":
+            return {"users": []}
+        if path == "/admin/registrations":
+            return {"registrations": [], "count": 0}
+        if path == "/stats":
+            return {"workload": []}
+        if path == "/admin/system-status":
+            return {"services": [], "fast_path_metric": {}, "disk": {"free_gb": 20.0, "total_gb": 500.0}, "links": {}, "latest_batch_runs": []}
+        if path == "/admin/drift":
+            return {"reports": []}
+        if path == "/admin/performance":
+            return {"performance": []}
+        if path == "/admin/security/users":
+            return {"accounts": [], "locked_accounts": [], "failed_attempts_accounts": [], "active_revocations": 0}
+        if path == "/admin/security/overview":
+            return {"access_logs": []}
+        if path == "/admin/catalog":
+            return {"openmetadata_deployed": False, "tables": [], "columns": []}
+        if path == "/admin/governance":
+            return {"policy": {}, "events": [], "access_log": []}
+        if path == "/auth/me":
+            return {"login": "u1", "role": "analyst"}
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_all)
+    monkeypatch.setattr("src.ui.client.probe_services_health", lambda: {"overall": "ok", "auth": {"ok": True}, "api": {"ok": True}})
+    monkeypatch.setattr("src.ui.client.probe_demo_status", lambda: False)
+
+    analyst_fns = [
+        ("nav_analyst_mes_alertes", "Mes alertes"),
+        ("nav_analyst_mes_signalements", "Mes signalements"),
+        ("nav_analyst_mon_historique", "Mon historique"),
+        ("nav_analyst_explorer_transactions", "Explorer les transactions"),
+        ("nav_analyst_tendances_fraude", "Tendances de fraude"),
+        ("nav_analyst_comprendre_modele", "Comprendre le modèle"),
+        ("nav_analyst_banc_dessai", "Banc d'essai"),
+        ("nav_analyst_mon_activite", "Mon activité"),
+        ("nav_analyst_mon_compte", "Mon compte"),
+    ]
+    admin_fns = [
+        ("nav_admin_pilotage", "Pilotage"),
+        ("nav_admin_etat_systeme", "État du système"),
+        ("nav_admin_modele_derive", "Modèle et dérive"),
+        ("nav_admin_fraudes_signalees", "Fraudes signalées"),
+        ("nav_admin_toutes_alertes", "Toutes les alertes"),
+        ("nav_admin_seuils_operationnels", "Seuils opérationnels"),
+        ("nav_admin_explorer_transactions", "Explorer les transactions"),
+        ("nav_admin_tendances_fraude", "Tendances de fraude"),
+        ("nav_admin_gestion_donnees", "Gestion des données"),
+        ("nav_admin_utilisateurs", "Utilisateurs"),
+        ("nav_admin_demandes_inscription", "Demandes d'inscription"),
+        ("nav_admin_activite_equipe", "Activité de l'équipe"),
+        ("nav_admin_securite_journaux", "Sécurité et journaux"),
+        ("nav_admin_catalogue_donnees", "Catalogue des données"),
+        ("nav_admin_conformite_rgpd", "Conformité RGPD"),
+        ("nav_admin_mon_compte", "Mon compte"),
+    ]
+
+    for fn_name, expected_h in analyst_fns:
+        at = AppTest.from_string(f"from src.ui.app import {fn_name}\n{fn_name}()", default_timeout=15)
+        at.session_state["auth_token"] = "tok_an_25"
+        at.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+        at.run()
+        assert len(at.exception) == 0, f"{fn_name}: {at.exception}"
+        assert any(expected_h in h.value for h in at.header)
+
+    for fn_name, expected_h in admin_fns:
+        at_ok = AppTest.from_string(f"from src.ui.app import {fn_name}\n{fn_name}()", default_timeout=15)
+        at_ok.session_state["auth_token"] = "tok_adm_25"
+        at_ok.session_state["auth_user"] = {"analyst_id": 1, "login": "adm1", "role": "admin", "must_change_password": False}
+        at_ok.run()
+        assert len(at_ok.exception) == 0, f"{fn_name}: {at_ok.exception}"
+        assert any(expected_h in h.value for h in at_ok.header)
+
+        # L'analyste ne peut atteindre aucune des 16 pages d'administration
+        at_blk = AppTest.from_string(f"from src.ui.app import {fn_name}\n{fn_name}()", default_timeout=15)
+        at_blk.session_state["auth_token"] = "tok_an_blk"
+        at_blk.session_state["auth_user"] = {"analyst_id": 2, "login": "an1", "role": "analyst", "must_change_password": False}
+        at_blk.run()
+        assert any("Accès refusé" in e.value for e in at_blk.error), f"{fn_name} accessible à l'analyste"
+
+
+def test_metrics_single_source_no_inline_recalculation():
+    """Vérifie qu'aucune page de src/ui/pages/ ne recalcule un indicateur hors de src/ui/metrics.py."""
+    from pathlib import Path
+
+    pages_dir = Path("src/ui/pages")
+    forbidden_patterns = (
+        "* 100.0 /",
+        "100.0 * float(",
+        "sum(float(r.get(",
+        "fraud_count / total",
+    )
+    for py_file in sorted(pages_dir.glob("*.py")):
+        content = py_file.read_text(encoding="utf-8")
+        for pat in forbidden_patterns:
+            assert pat not in content, f"Recalcul interdit ({pat}) dans {py_file}"
+
 
 
 

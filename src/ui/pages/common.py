@@ -2,12 +2,60 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+import hashlib
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import streamlit as st
 
 from src.ui import client as ui_client
 from src.ui.theme import status_chip
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def _cached_badge_counts(
+    token_digest: str,
+    api_base: str,
+    auth_base: str,
+    _api_fn_id: int,
+) -> Tuple[int, int]:
+    """Récupère et met en cache 10 s les compteurs non nominatifs des badges admin."""
+    del token_digest, api_base, auth_base, _api_fn_id
+    token = st.session_state.get("auth_token")
+    unread = 0
+    pending = 0
+    try:
+        notifs = ui_client.api_request(
+            "GET",
+            "/admin/notifications",
+            token=token,
+            params={"unread_only": True},
+        )
+        unread = int((notifs or {}).get("unread_count", 0) or 0)
+    except Exception:
+        unread = 0
+    try:
+        regs = ui_client.api_request(
+            "GET",
+            "/admin/registrations",
+            token=token,
+            params={"status": "pending"},
+            base_url=ui_client.get_auth_base_url(),
+        )
+        pending = int((regs or {}).get("count", 0) or 0)
+    except Exception:
+        pending = 0
+    return unread, pending
+
+
+def get_admin_badge_counts(token: str) -> Tuple[int, int]:
+    """Retourne (signalements_non_lus, inscriptions_en_attente) mis en cache 10 secondes."""
+    digest = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:16]
+    return _cached_badge_counts(
+        digest,
+        ui_client.get_api_base_url(),
+        ui_client.get_auth_base_url(),
+        id(ui_client.api_request),
+    )
 
 
 def render_section_selector(

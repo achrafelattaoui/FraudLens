@@ -263,3 +263,69 @@ def render_transactions_page(
         _render_tester_section(role, call_api_fn)
     else:
         _render_model_section(role, call_api_fn)
+
+
+def render_explore_transactions_page(
+    *,
+    role: str,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+) -> None:
+    """Page Explorer les transactions (partagée Analyste et Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user")) if role == "admin" else ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Explorer les transactions")
+    st.caption("Recherchez et filtrez l'échantillon de transactions scorées avec détail et explication.")
+    _render_explorer_section(role, call_api_fn)
+
+
+def render_fraud_trends_page(
+    *,
+    role: str,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+) -> None:
+    """Page Tendances de fraude (analyse détaillée partagée Analyste et Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user")) if role == "admin" else ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Tendances de fraude")
+    st.caption("Analyse détaillée des taux de fraude par type d'opération et par heure.")
+    _render_trends_section(role, call_api_fn)
+
+
+def render_understand_model_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Comprendre le modèle (Analyste)."""
+    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Comprendre le modèle")
+    st.caption("Fiche en lecture seule du modèle actif, de ses variables et de ses limites.")
+    _render_model_section("analyst", call_api_fn)
+
+
+def render_test_bench_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Banc d'essai (Analyste) — simulation sans aucune écriture en base."""
+    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Banc d'essai")
+    st.caption("Testez le modèle sur des scénarios modifiables sans écriture en base ni dans Delta Lake.")
+    _render_tester_section("analyst", call_api_fn)
+
+
+def render_admin_data_management_page() -> None:
+    """Page Gestion des données (Administrateur) — page d'attente à venir."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Gestion des données")
+    st.caption("Espace d'administration des sources et jeux de données de la plateforme.")
+    empty_state(
+        "Fonctionnalité à venir",
+        "La gestion avancée des sources et imports batch sera disponible dans une prochaine version.",
+    )

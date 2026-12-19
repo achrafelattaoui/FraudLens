@@ -185,3 +185,66 @@ def render_admin_platform_page(
         _render_catalog_section(call_api_fn=call_api_fn)
     else:
         _render_governance_section(call_api_fn=call_api_fn, reauth_box_fn=reauth_box_fn)
+
+
+def render_admin_system_status_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page État du système (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("État du système")
+    st.caption("Supervision technique des micro-services, du stockage et des tâches batch.")
+    _render_system_section(call_api_fn=call_api_fn)
+
+
+def render_admin_model_drift_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Modèle et dérive (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Modèle et dérive")
+    st.caption("Suivi en lecture seule du modèle en production et de la dérive Evidently.")
+    _render_model_drift_section(call_api_fn=call_api_fn)
+
+
+def render_admin_security_page(
+    *,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+    call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
+) -> None:
+    """Page Sécurité et journaux (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Sécurité et journaux")
+    st.caption("Surveillance des connexions, verrouillages, jetons révoqués et journal d'accès.")
+    _render_security_section(call_api_fn=call_api_fn, call_auth_fn=call_auth_fn)
+
+
+def render_admin_catalog_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Catalogue des données (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Catalogue des données")
+    st.caption("Inventaire des tables Delta Lake et PostgreSQL avec classification RGPD.")
+    _render_catalog_section(call_api_fn=call_api_fn)
+
+
+def render_admin_governance_page(
+    *,
+    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
+    reauth_box_fn: Callable[[str], None],
+) -> None:
+    """Page Conformité RGPD (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Conformité RGPD")
+    st.caption("Politique de rétention, effacement pseudonymisé et registre de gouvernance.")
+    _render_governance_section(call_api_fn=call_api_fn, reauth_box_fn=reauth_box_fn)

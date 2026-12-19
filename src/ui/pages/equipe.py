@@ -244,3 +244,43 @@ def render_admin_team_page(
         _render_registrations_section(call_auth_fn=call_auth_fn, reauth_box_fn=reauth_box_fn)
     else:
         _render_activity_section(call_api_fn=call_api_fn)
+
+
+def render_admin_users_page(
+    *,
+    call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
+    reauth_box_fn: Callable[[str], None],
+) -> None:
+    """Page Utilisateurs (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Utilisateurs")
+    _render_members_section(call_auth_fn=call_auth_fn, reauth_box_fn=reauth_box_fn)
+
+
+def render_admin_registrations_page(
+    *,
+    call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
+    reauth_box_fn: Callable[[str], None],
+) -> None:
+    """Page Demandes d'inscription (Administrateur)."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Demandes d'inscription")
+    st.caption("Approuvez ou rejetez les demandes de création de compte analyste.")
+    _render_registrations_section(call_auth_fn=call_auth_fn, reauth_box_fn=reauth_box_fn)
+
+
+def render_admin_team_activity_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
+    """Page Activité de l'équipe (Administrateur) — chiffres par analyste."""
+    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
+    if not ok:
+        st.error(msg)
+        return
+    st.header("Activité de l'équipe")
+    st.caption("Suivi comparatif des décisions et délais par analyste.")
+    _render_activity_section(call_api_fn=call_api_fn)

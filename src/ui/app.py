@@ -30,12 +30,41 @@ from src.ui.charts import (
     render_shap_importance_chart,
 )
 from src.ui.pages.activite import render_analyst_activity_page
-from src.ui.pages.common import render_top_bar
-from src.ui.pages.equipe import render_admin_team_page
-from src.ui.pages.fraudes import render_admin_frauds_page, render_analyst_frauds_page
+from src.ui.pages.common import get_admin_badge_counts, render_top_bar
+from src.ui.pages.compte import render_account_page
+from src.ui.pages.equipe import (
+    render_admin_registrations_page,
+    render_admin_team_activity_page,
+    render_admin_team_page,
+    render_admin_users_page,
+)
+from src.ui.pages.fraudes import (
+    render_admin_all_alerts_page,
+    render_admin_escalations_page,
+    render_admin_frauds_page,
+    render_admin_thresholds_page,
+    render_analyst_alerts_page,
+    render_analyst_escalations_page,
+    render_analyst_frauds_page,
+    render_analyst_history_page,
+)
 from src.ui.pages.pilotage import render_admin_pilotage_page
-from src.ui.pages.plateforme import render_admin_platform_page
-from src.ui.pages.transactions import render_transactions_page
+from src.ui.pages.plateforme import (
+    render_admin_catalog_page,
+    render_admin_governance_page,
+    render_admin_model_drift_page,
+    render_admin_platform_page,
+    render_admin_security_page,
+    render_admin_system_status_page,
+)
+from src.ui.pages.transactions import (
+    render_admin_data_management_page,
+    render_explore_transactions_page,
+    render_fraud_trends_page,
+    render_test_bench_page,
+    render_transactions_page,
+    render_understand_model_page,
+)
 from src.ui.theme import (
     LOGO_PATH,
     alert_card,
@@ -1779,6 +1808,109 @@ def page_account() -> None:
 _ADMIN_PLATFORM_PAGE = None
 
 
+# --- Wrappers Analyste (menu structuré) ---
+def nav_analyst_mes_alertes() -> None:
+    render_analyst_alerts_page(call_api_fn=_call_api)
+
+
+def nav_analyst_mes_signalements() -> None:
+    render_analyst_escalations_page(call_api_fn=_call_api)
+
+
+def nav_analyst_mon_historique() -> None:
+    render_analyst_history_page(call_api_fn=_call_api)
+
+
+def nav_analyst_explorer_transactions() -> None:
+    render_explore_transactions_page(role="analyst", call_api_fn=_call_api)
+
+
+def nav_analyst_tendances_fraude() -> None:
+    render_fraud_trends_page(role="analyst", call_api_fn=_call_api)
+
+
+def nav_analyst_comprendre_modele() -> None:
+    render_understand_model_page(call_api_fn=_call_api)
+
+
+def nav_analyst_banc_dessai() -> None:
+    render_test_bench_page(call_api_fn=_call_api)
+
+
+def nav_analyst_mon_activite() -> None:
+    render_analyst_activity_page(call_api_fn=_call_api)
+
+
+def nav_analyst_mon_compte() -> None:
+    render_account_page(role="analyst", call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
+
+
+# --- Wrappers Administrateur (menu structuré) ---
+def nav_admin_pilotage() -> None:
+    render_admin_pilotage_page(call_api_fn=_call_api, platform_page=_ADMIN_PLATFORM_PAGE)
+
+
+def nav_admin_etat_systeme() -> None:
+    render_admin_system_status_page(call_api_fn=_call_api)
+
+
+def nav_admin_modele_derive() -> None:
+    render_admin_model_drift_page(call_api_fn=_call_api)
+
+
+def nav_admin_fraudes_signalees() -> None:
+    render_admin_escalations_page(call_api_fn=_call_api)
+
+
+def nav_admin_toutes_alertes() -> None:
+    render_admin_all_alerts_page(call_api_fn=_call_api, call_auth_fn=_call_auth)
+
+
+def nav_admin_seuils_operationnels() -> None:
+    render_admin_thresholds_page(call_api_fn=_call_api, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_explorer_transactions() -> None:
+    render_explore_transactions_page(role="admin", call_api_fn=_call_api)
+
+
+def nav_admin_tendances_fraude() -> None:
+    render_fraud_trends_page(role="admin", call_api_fn=_call_api)
+
+
+def nav_admin_gestion_donnees() -> None:
+    render_admin_data_management_page()
+
+
+def nav_admin_utilisateurs() -> None:
+    render_admin_users_page(call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_demandes_inscription() -> None:
+    render_admin_registrations_page(call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_activite_equipe() -> None:
+    render_admin_team_activity_page(call_api_fn=_call_api)
+
+
+def nav_admin_securite_journaux() -> None:
+    render_admin_security_page(call_api_fn=_call_api, call_auth_fn=_call_auth)
+
+
+def nav_admin_catalogue_donnees() -> None:
+    render_admin_catalog_page(call_api_fn=_call_api)
+
+
+def nav_admin_conformite_rgpd() -> None:
+    render_admin_governance_page(call_api_fn=_call_api, reauth_box_fn=_render_reauth_box)
+
+
+def nav_admin_mon_compte() -> None:
+    render_account_page(role="admin", call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
+
+
+# Alias conservés pour compatibilité des tests existants avant PARTIE 2
 def nav_analyst_fraudes() -> None:
     render_analyst_frauds_page(call_api_fn=_call_api)
 
@@ -1789,10 +1921,6 @@ def nav_analyst_transactions() -> None:
 
 def nav_analyst_activite() -> None:
     render_analyst_activity_page(call_api_fn=_call_api)
-
-
-def nav_admin_pilotage() -> None:
-    render_admin_pilotage_page(call_api_fn=_call_api, platform_page=_ADMIN_PLATFORM_PAGE)
 
 
 def nav_admin_fraudes() -> None:
@@ -1822,31 +1950,66 @@ def main() -> None:
     render_top_bar(user, call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
 
     if user["role"] == "admin":
-        notifs = _call_api("GET", "/admin/notifications", params={"unread_only": True})
-        unread = int((notifs or {}).get("unread_count", 0) or 0)
-        regs_pending = _call_auth("GET", "/admin/registrations", params={"status": "pending"})
-        pending_cnt = int((regs_pending or {}).get("count", 0) or 0)
-
-        frauds_title = f"Fraudes ({unread})" if unread > 0 else "Fraudes"
-        team_title = f"Équipe ({pending_cnt})" if pending_cnt > 0 else "Équipe"
-        _ADMIN_PLATFORM_PAGE = st.Page(nav_admin_plateforme, title="Plateforme", url_path="plateforme", icon=":material/dns:")
-        pages = [
-            st.Page(nav_admin_pilotage, title="Pilotage", url_path="pilotage", icon=":material/dashboard:", default=True),
-            st.Page(nav_admin_fraudes, title=frauds_title, url_path="admin-fraudes", icon=":material/gpp_maybe:"),
-            st.Page(nav_admin_transactions, title="Transactions", url_path="admin-transactions", icon=":material/search:"),
-            st.Page(nav_admin_equipe, title=team_title, url_path="equipe", icon=":material/group:"),
-            _ADMIN_PLATFORM_PAGE,
-        ]
+        unread, pending_cnt = get_admin_badge_counts(str(token))
+        esc_title = f"Fraudes signalées ({unread})" if unread > 0 else "Fraudes signalées"
+        reg_title = f"Demandes d'inscription ({pending_cnt})" if pending_cnt > 0 else "Demandes d'inscription"
+        home_page = st.Page(nav_admin_pilotage, title="Pilotage", url_path="pilotage", icon=":material/dashboard:", default=True)
+        _ADMIN_PLATFORM_PAGE = st.Page(nav_admin_etat_systeme, title="État du système", url_path="etat-systeme", icon=":material/dns:")
+        sections: Dict[str, List[Any]] = {
+            "SUPERVISION": [
+                home_page,
+                _ADMIN_PLATFORM_PAGE,
+                st.Page(nav_admin_modele_derive, title="Modèle et dérive", url_path="modele-derive", icon=":material/monitoring:"),
+            ],
+            "FRAUDE": [
+                st.Page(nav_admin_fraudes_signalees, title=esc_title, url_path="fraudes-signalees", icon=":material/notification_important:"),
+                st.Page(nav_admin_toutes_alertes, title="Toutes les alertes", url_path="toutes-les-alertes", icon=":material/list_alt:"),
+                st.Page(nav_admin_seuils_operationnels, title="Seuils opérationnels", url_path="seuils-operationnels", icon=":material/tune:"),
+            ],
+            "TRANSACTIONS": [
+                st.Page(nav_admin_explorer_transactions, title="Explorer les transactions", url_path="admin-explorer-transactions", icon=":material/search:"),
+                st.Page(nav_admin_tendances_fraude, title="Tendances de fraude", url_path="admin-tendances-fraude", icon=":material/trending_up:"),
+                st.Page(nav_admin_gestion_donnees, title="Gestion des données", url_path="admin-gestion-donnees", icon=":material/database:"),
+            ],
+            "ÉQUIPE": [
+                st.Page(nav_admin_utilisateurs, title="Utilisateurs", url_path="utilisateurs", icon=":material/manage_accounts:"),
+                st.Page(nav_admin_demandes_inscription, title=reg_title, url_path="demandes-inscription", icon=":material/person_add:"),
+                st.Page(nav_admin_activite_equipe, title="Activité de l'équipe", url_path="activite-equipe", icon=":material/groups:"),
+            ],
+            "GOUVERNANCE": [
+                st.Page(nav_admin_securite_journaux, title="Sécurité et journaux", url_path="securite-journaux", icon=":material/shield:"),
+                st.Page(nav_admin_catalogue_donnees, title="Catalogue des données", url_path="catalogue-donnees", icon=":material/menu_book:"),
+                st.Page(nav_admin_conformite_rgpd, title="Conformité RGPD", url_path="conformite-rgpd", icon=":material/policy:"),
+            ],
+            "MON ESPACE": [
+                st.Page(nav_admin_mon_compte, title="Mon compte", url_path="admin-mon-compte", icon=":material/person:"),
+            ],
+        }
     else:
-        pages = [
-            st.Page(nav_analyst_fraudes, title="Fraudes", url_path="fraudes", icon=":material/gpp_maybe:", default=True),
-            st.Page(nav_analyst_transactions, title="Transactions", url_path="transactions", icon=":material/search:"),
-            st.Page(nav_analyst_activite, title="Mon activité", url_path="mon-activite", icon=":material/bar_chart:"),
-        ]
+        home_page = st.Page(nav_analyst_mes_alertes, title="Mes alertes", url_path="mes-alertes", icon=":material/gpp_maybe:", default=True)
+        sections = {
+            "FRAUDE": [
+                home_page,
+                st.Page(nav_analyst_mes_signalements, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
+                st.Page(nav_analyst_mon_historique, title="Mon historique", url_path="mon-historique", icon=":material/history:"),
+            ],
+            "TRANSACTIONS": [
+                st.Page(nav_analyst_explorer_transactions, title="Explorer les transactions", url_path="explorer-transactions", icon=":material/search:"),
+                st.Page(nav_analyst_tendances_fraude, title="Tendances de fraude", url_path="tendances-fraude", icon=":material/trending_up:"),
+            ],
+            "MODÈLE": [
+                st.Page(nav_analyst_comprendre_modele, title="Comprendre le modèle", url_path="comprendre-modele", icon=":material/psychology:"),
+                st.Page(nav_analyst_banc_dessai, title="Banc d'essai", url_path="banc-dessai", icon=":material/science:"),
+            ],
+            "MON ESPACE": [
+                st.Page(nav_analyst_mon_activite, title="Mon activité", url_path="mon-activite", icon=":material/bar_chart:"),
+                st.Page(nav_analyst_mon_compte, title="Mon compte", url_path="mon-compte", icon=":material/person:"),
+            ],
+        }
 
-    nav = st.navigation(pages)
+    nav = st.navigation(sections)
     if st.session_state.pop("_reset_to_home", False):
-        st.switch_page(pages[0])
+        st.switch_page(home_page)
     nav.run()
 
 

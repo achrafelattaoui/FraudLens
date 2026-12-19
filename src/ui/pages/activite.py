@@ -19,6 +19,7 @@ def render_analyst_activity_page(*, call_api_fn: Callable[..., Optional[Dict[str
         st.error(msg)
         return
     st.header("Mon activité")
+    st.caption("Suivi de vos indicateurs personnels et de vos décisions récentes.")
 
     stats = call_api_fn("GET", "/stats/me")
     hist_data = call_api_fn("GET", "/history/me")
