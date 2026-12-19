@@ -7,12 +7,13 @@ en utilisant l'identifiant émetteur (nameOrig) comme clé de partitionnement.
 
 import argparse
 from datetime import datetime, timezone
+import glob
 import json
 import logging
 import os
 import sys
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, Optional
 
 from dotenv import load_dotenv
 import pandas as pd
@@ -116,6 +117,86 @@ def log_rejected_transaction(
         logger.error("Erreur d'écriture dans %s : %s", log_file_path, e)
 
 
+_CARDHISTORY_EPOCH = datetime(1991, 1, 2, 0, 0, tzinfo=timezone.utc)
+_CARDHISTORY_TX_OFFSET = 100_000_000
+_CARDHISTORY_TYPE_MAP = {
+    "Online Transaction": "TRANSFER",
+    "Swipe Transaction": "DEBIT",
+    "Chip Transaction": "PAYMENT",
+}
+
+
+def adapt_cardhistory_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Adapte une ligne toloka/CardHistory-Fraud au schéma TransactionSchema de FraudLens.
+
+    Limitation documentée : CardHistory-Fraud ne contient pas les soldes de compte
+    (oldbalanceOrg, newbalanceOrig, oldbalanceDest, newbalanceDest), qui sont fixés à 0.0.
+    Les montants négatifs (remboursements) sont convertis en valeur absolue pour respecter
+    la contrainte PaySim amount >= 0. Le label réel `is_fraud` est conservé sans modification.
+    """
+    ts = row.get("timestamp")
+    if isinstance(ts, pd.Timestamp):
+        ts_dt = ts.to_pydatetime()
+    elif isinstance(ts, datetime):
+        ts_dt = ts
+    else:
+        ts_dt = datetime.fromisoformat(str(ts))
+    if ts_dt.tzinfo is None:
+        ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+    step_val = max(1, int((ts_dt - _CARDHISTORY_EPOCH).total_seconds() // 3600) + 1)
+    chip_val = str(row.get("use_chip") or "")
+    tx_type = _CARDHISTORY_TYPE_MAP.get(chip_val, "PAYMENT")
+    row_id = int(row["row_id"])
+    return {
+        "transaction_id": _CARDHISTORY_TX_OFFSET + row_id,
+        "step": step_val,
+        "type": tx_type,
+        "amount": abs(float(row["amount"])),
+        "nameOrig": f"CH_U{int(row['user'])}_C{int(row['card'])}",
+        "oldbalanceOrg": 0.0,
+        "newbalanceOrig": 0.0,
+        "nameDest": f"CH_M{int(row['merchant_id'])}",
+        "oldbalanceDest": 0.0,
+        "newbalanceDest": 0.0,
+        "isFlaggedFraud": 0,
+        "isFraud": int(row["is_fraud"]),
+    }
+
+
+def _iter_source_chunks(
+    source_path: str,
+    *,
+    source_format: str,
+    chunk_size: int,
+    split_filter: str = "all",
+) -> Iterator[list[Dict[str, Any]]]:
+    """Itère par blocs de dictionnaires sur PaySim (CSV) ou CardHistory-Fraud (Parquet)."""
+    if source_format == "paysim":
+        for chunk in pd.read_csv(source_path, chunksize=chunk_size):
+            yield chunk.where(pd.notnull(chunk), None).to_dict(orient="records")
+        return
+
+    import pyarrow.parquet as pq
+
+    if os.path.isdir(source_path):
+        files = sorted(glob.glob(os.path.join(source_path, "**", "*.parquet"), recursive=True))
+    else:
+        files = [source_path]
+    if not files:
+        raise FileNotFoundError(f"Aucun fichier Parquet trouvé dans {source_path}")
+
+    cols = ["row_id", "user", "card", "timestamp", "amount", "use_chip", "merchant_id", "is_fraud", "split"]
+    for fp in files:
+        pf = pq.ParquetFile(fp)
+        for batch in pf.iter_batches(batch_size=chunk_size, columns=cols):
+            pdf = batch.to_pandas()
+            if split_filter != "all" and "split" in pdf.columns:
+                pdf = pdf[pdf["split"] == split_filter]
+            if pdf.empty:
+                continue
+            yield [adapt_cardhistory_row(r) for r in pdf.to_dict(orient="records")]
+
+
 def run_producer(
     csv_file: str,
     topic: str,
@@ -125,8 +206,11 @@ def run_producer(
     chunk_size: int,
     rejected_log: str,
     min_step: Optional[int] = None,
+    source_format: str = "auto",
+    split_filter: str = "all",
+    continuous: bool = False,
 ) -> None:
-    """Lit le fichier CSV par blocs, valide les lignes et publie dans Kafka."""
+    """Lit la source (CSV PaySim ou Parquet CardHistory-Fraud), valide et publie dans Kafka."""
     try:
         from confluent_kafka import Producer
     except ImportError:
@@ -134,8 +218,15 @@ def run_producer(
         sys.exit(1)
 
     if not os.path.exists(csv_file):
-        logger.error("Fichier source introuvable : %s", csv_file)
+        logger.error("Source introuvable : %s", csv_file)
         sys.exit(1)
+
+    eff_format = source_format
+    if eff_format == "auto":
+        if os.path.isdir(csv_file) or csv_file.lower().endswith(".parquet"):
+            eff_format = "cardhistory"
+        else:
+            eff_format = "paysim"
 
     # 1. Vérification et création idempotente du topic
     ensure_topic_exists(bootstrap_servers=bootstrap_servers, topic_name=topic)
@@ -149,108 +240,106 @@ def run_producer(
     }
     producer = Producer(producer_conf)
 
-    logger.info("Démarrage de la publication depuis '%s' vers le topic '%s'", csv_file, topic)
+    logger.info("Démarrage de la publication (%s) depuis '%s' vers le topic '%s'", eff_format, csv_file, topic)
     logger.info(
-        "Cadence visée : %s msg/sec | Limite max : %s messages | min_step : %s",
+        "Cadence visée : %s msg/sec | Limite max : %s messages | min_step : %s | split : %s | continu : %s",
         rate if rate > 0 else "Maximale (sans pause)",
         limit if limit else "Aucune (tout le fichier)",
         min_step if min_step is not None else "Aucun",
+        split_filter,
+        continuous,
     )
 
     total_read = 0
     total_published = 0
+    total_frauds = 0
     total_rejected = 0
     delay_between_messages = (1.0 / rate) if rate > 0 else 0.0
 
     start_time = time.time()
 
-    # 3. Lecture par blocs (chunks) avec Pandas
+    # 3. Lecture par blocs (chunks)
     try:
-        for chunk in pd.read_csv(csv_file, chunksize=chunk_size):
-            # Remplacement des NaN éventuels par des valeurs par défaut ou None
-            chunk_records = chunk.where(pd.notnull(chunk), None).to_dict(orient="records")
+        while True:
+            for chunk_records in _iter_source_chunks(
+                csv_file,
+                source_format=eff_format,
+                chunk_size=chunk_size,
+                split_filter=split_filter,
+            ):
+                for row in chunk_records:
+                    total_read += 1
+                    line_number = total_read
 
-            for row in chunk_records:
-                total_read += 1
-                line_number = total_read
+                    if min_step is not None:
+                        try:
+                            step_val = int(float(row.get("step")))
+                        except (TypeError, ValueError):
+                            step_val = -1
+                        if step_val < min_step:
+                            continue
 
-                if min_step is not None:
+                    # Vérification de la limite globale demandée par l'utilisateur
+                    if limit is not None and total_published >= limit:
+                        logger.info("Limite de %d messages atteinte. Fin de l'envoi.", limit)
+                        break
+
+                    # Horodatage d'émission et assignation de l'identifiant reproductible
+                    if "transaction_id" not in row or row["transaction_id"] is None:
+                        row["transaction_id"] = line_number
+                    row["produced_at"] = datetime.now(timezone.utc).isoformat()
+
                     try:
-                        step_val = int(float(row.get("step")))
-                    except (TypeError, ValueError):
-                        step_val = -1
-                    if step_val < min_step:
+                        validated_tx = TransactionSchema(**row)
+                    except (ValidationError, Exception) as val_err:
+                        total_rejected += 1
+                        log_rejected_transaction(
+                            log_file_path=rejected_log,
+                            line_number=line_number,
+                            raw_data=row,
+                            error_message=str(val_err),
+                        )
                         continue
 
-                # Vérification de la limite globale demandée par l'utilisateur
+                    payload = validated_tx.model_dump_json()
+                    msg_key = validated_tx.nameOrig.encode("utf-8")
+
+                    while True:
+                        try:
+                            producer.produce(
+                                topic=topic,
+                                key=msg_key,
+                                value=payload.encode("utf-8"),
+                                on_delivery=delivery_report,
+                            )
+                            break
+                        except BufferError:
+                            producer.poll(0.1)
+                    total_published += 1
+                    if int(validated_tx.isFraud) == 1:
+                        total_frauds += 1
+
+                    producer.poll(0)
+
+                    if delay_between_messages > 0:
+                        time.sleep(delay_between_messages)
+
+                    log_every = 50000 if rate <= 0 else 1000
+                    if total_published % log_every == 0:
+                        elapsed = time.time() - start_time
+                        speed = total_published / elapsed if elapsed > 0 else 0
+                        logger.info(
+                            "Progression : %d messages publiés (fraudes=%d, vitesse=%.1f msg/s, rejetés=%d)",
+                            total_published,
+                            total_frauds,
+                            speed,
+                            total_rejected,
+                        )
+
                 if limit is not None and total_published >= limit:
-                    logger.info("Limite de %d messages atteinte. Fin de l'envoi.", limit)
                     break
 
-                # Horodatage d'émission et assignation de l'identifiant reproductible
-                row["transaction_id"] = line_number
-                row["produced_at"] = datetime.now(timezone.utc).isoformat()
-
-                # Conversion des types numériques si nécessaire
-                try:
-                    # =================================================================
-                    # RÈGLE D'OR MLOPS :
-                    # Le champ 'isFraud' est transporté dans le message UNIQUEMENT
-                    # pour permettre la simulation différée du verdict analyste et
-                    # l'évaluation de la vérité terrain (ground truth).
-                    # Il ne doit JAMAIS servir de feature d'entrée pour le modèle ML !
-                    # =================================================================
-                    validated_tx = TransactionSchema(**row)
-                except (ValidationError, Exception) as val_err:
-                    total_rejected += 1
-                    log_rejected_transaction(
-                        log_file_path=rejected_log,
-                        line_number=line_number,
-                        raw_data=row,
-                        error_message=str(val_err),
-                    )
-                    continue
-
-                # Sérialisation JSON
-                payload = validated_tx.model_dump_json()
-
-                # Clé de partitionnement : nameOrig (regroupe les transactions d'un même compte)
-                msg_key = validated_tx.nameOrig.encode("utf-8")
-
-                # Publication dans Kafka (gestion BufferError si queue librdkafka pleine à --rate 0)
-                while True:
-                    try:
-                        producer.produce(
-                            topic=topic,
-                            key=msg_key,
-                            value=payload.encode("utf-8"),
-                            on_delivery=delivery_report,
-                        )
-                        break
-                    except BufferError:
-                        producer.poll(0.1)
-                total_published += 1
-
-                # Poll pour déclencher les callbacks de livraison périodiques
-                producer.poll(0)
-
-                # Régulation de la cadence (rate limiting)
-                if delay_between_messages > 0:
-                    time.sleep(delay_between_messages)
-
-                # Log de progression (tous les 50 000 messages à débit maximal, sinon 1 000)
-                log_every = 50000 if rate <= 0 else 1000
-                if total_published % log_every == 0:
-                    elapsed = time.time() - start_time
-                    speed = total_published / elapsed if elapsed > 0 else 0
-                    logger.info(
-                        "Progression : %d messages publiés (vitesse moyenne : %.1f msg/s, rejetés : %d)",
-                        total_published,
-                        speed,
-                        total_rejected,
-                    )
-
-            if limit is not None and total_published >= limit:
+            if not continuous or (limit is not None and total_published >= limit):
                 break
 
     except KeyboardInterrupt:
@@ -262,8 +351,10 @@ def run_producer(
         elapsed = time.time() - start_time
         speed = total_published / elapsed if elapsed > 0 else 0.0
         logger.info("================ RÉSUMÉ DE L'EXÉCUTION ================")
-        logger.info("Lignes lues du CSV      : %d", total_read)
+        logger.info("Source                  : %s (%s)", eff_format, csv_file)
+        logger.info("Lignes lues             : %d", total_read)
         logger.info("Messages valides publiés: %d", total_published)
+        logger.info("Fraudes réelles publiées: %d", total_frauds)
         logger.info("Lignes invalides rejetées: %d (consulter %s)", total_rejected, rejected_log)
         logger.info("Temps total écoulé      : %.2f secondes", elapsed)
         logger.info("Cadence moyenne réelle  : %.1f messages/seconde", speed)
@@ -331,6 +422,25 @@ def parse_args():
         default=None,
         help="Publie uniquement les transactions dont step >= min_step (conserve transaction_id d'origine)",
     )
+    parser.add_argument(
+        "--source",
+        type=str,
+        choices=["auto", "paysim", "cardhistory"],
+        default="auto",
+        help="Format source (auto, paysim CSV, cardhistory Parquet)",
+    )
+    parser.add_argument(
+        "--split",
+        type=str,
+        choices=["all", "train", "validation", "test"],
+        default="all",
+        help="Sous-ensemble CardHistory-Fraud (défaut : all)",
+    )
+    parser.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Boucle en continu sur la source jusqu'à --limit ou interruption",
+    )
 
     return parser.parse_args()
 
@@ -346,5 +456,8 @@ if __name__ == "__main__":
         chunk_size=args.chunk_size,
         rejected_log=args.rejected_log,
         min_step=args.min_step,
+        source_format=args.source,
+        split_filter=args.split,
+        continuous=args.continuous,
     )
 

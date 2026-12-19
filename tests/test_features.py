@@ -267,3 +267,30 @@ def test_split_by_step_helper():
     assert set(val_df["transaction_id"].tolist()) == {3, 4}
     assert set(test_df["transaction_id"].tolist()) == {5}
 
+
+def test_adapt_cardhistory_row_mapping():
+    """Vérifie l'adaptation d'une ligne CardHistory-Fraud vers TransactionSchema sans altérer is_fraud."""
+    from datetime import datetime, timezone
+    from src.ingestion.producer import adapt_cardhistory_row
+    from src.ingestion.schemas import TransactionSchema
+
+    adapted = adapt_cardhistory_row({
+        "row_id": 42,
+        "user": 7,
+        "card": 2,
+        "timestamp": datetime(2019, 6, 15, 10, 30, tzinfo=timezone.utc),
+        "amount": -125.5,
+        "use_chip": "Online Transaction",
+        "merchant_id": 999111,
+        "is_fraud": 1,
+    })
+    assert adapted["transaction_id"] == 100_000_042
+    assert adapted["type"] == "TRANSFER"
+    assert adapted["amount"] == 125.5
+    assert adapted["isFraud"] == 1
+    assert adapted["oldbalanceOrg"] == 0.0
+    tx = TransactionSchema(**adapted)
+    assert tx.nameOrig == "CH_U7_C2"
+    assert tx.nameDest == "CH_M999111"
+
+
