@@ -40,7 +40,7 @@ def render_admin_pilotage_page(
     exposed_um = float(gt.get("fraud_amount", 0.0) or 0.0)
 
     # 6 indicateurs au plus (2 rangées de 3 colonnes pour éviter toute troncature)
-    r1c1, r1c2, r1c3 = st.columns(3)
+    r1c1, r1c2, r1c3 = st.columns([1, 1, 1.6])
     r1c1.metric("Transactions", format_int(k.get("total_transactions", 0)))
     r1c2.metric("Taux de fraude", f"{float(k.get('fraud_rate_pct', 0.0)):.4f} %")
     r1c3.metric("Montant exposé", format_um(exposed_um))
@@ -50,27 +50,12 @@ def render_admin_pilotage_page(
     r2c2.metric("Signalements non lus", format_int(unread))
     r2c3.metric("Délai moyen", f"{float(k.get('avg_handling_minutes', 0.0)):.1f} min")
 
-    # 2 graphiques
-    g1, g2 = st.columns(2)
-    with g1:
-        with st.container(border=True):
-            st.subheader("Taux de fraude par type d'opération")
-            render_fraud_rate_by_type_chart(pd.DataFrame(bi.get("fraud_by_type") or []))
-    with g2:
-        with st.container(border=True):
-            st.subheader("Volume quotidien des alertes par niveau de risque")
-            render_alerts_by_day_chart(dash.get("alerts_by_day_decision") or [])
-
-    # 1 bloc équipe (charge)
-    workload = dash.get("analyst_workload") or []
+    # 1 seul graphique de détection des fraudes (les tendances analytiques détaillées sont côté Analyste)
     with st.container(border=True):
-        st.subheader("Charge de l'équipe")
-        if workload:
-            render_analyst_workload_chart(workload)
-        else:
-            st.info("Aucune activité analyste enregistrée.")
+        st.subheader("Détection des fraudes — Volume quotidien des alertes par niveau de risque")
+        render_alerts_by_day_chart(dash.get("alerts_by_day_decision") or [])
 
-    # 2 pastilles d'état (Modèle, Système) renvoyant vers Plateforme
+    # 2 pastilles d'état (Modèle, Système) renvoyant vers SUPERVISION -> État du système / Modèle et dérive
     m = dash.get("model") or {}
     p1, p2 = st.columns(2)
     with p1:
@@ -79,7 +64,7 @@ def render_admin_pilotage_page(
             key="pill_go_model",
             use_container_width=True,
         ):
-            st.session_state["admin_platform_section"] = "Modèle et dérive"
+            st.session_state["admin_platform_section"] = "État du système"
             if platform_page is not None:
                 st.switch_page(platform_page)
     with p2:

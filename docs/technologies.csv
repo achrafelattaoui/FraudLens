@@ -1,0 +1,40 @@
+nom,version,couche,role,ou,statut,preuve
+PaySim,CC BY-SA 4.0 (318131 ech / 6.36M brut),Sources et ingestion,Jeu de transactions financieres simulees pour flux et entrainement,data/raw/sample_paysim.csv; data/raw/paysim.csv,En service,check_bronze (318131 lignes)
+CardHistory-Fraud,Parquet (100k tx bench),Sources et ingestion,Dataset carte isole pour tests de charge techniques,src/ingestion/producer.py; src/experimental/cardhistory/,Developpement ou tests,tests/test_scoring.py
+Apache Kafka,3.8.0 (apache/kafka:3.8.0),Sources et ingestion,Bus d'evenements temps reel et topics CDC/benchmark,fraudlens-kafka (docker-compose.yml),En service,docker compose ps; doctor.ps1
+confluent-kafka,2.6.0,Sources et ingestion,Client Python producteur et consommateur Kafka,src/ingestion/producer.py; src/ingestion/check_consumer.py,En service,requirements.txt; pip list
+Debezium Connect,3.2 (quay.io/debezium/connect:3.2),Sources et ingestion,Capture de changements WAL PostgreSQL vers Kafka,fraudlens-connect; docker/debezium/postgres-connector.json,En service,GET :8083/connectors/fraudlens-postgres-cdc/status (RUNNING)
+Delta Lake,delta-spark==3.2.0,Stockage et lakehouse,Stockage ACID Medaillon Bronze/Silver/Gold avec idempotence,lakehouse/; src/streaming/; src/batch/,En service,26 tables _delta_log; check_batch
+PostgreSQL,16-alpine (postgres:16-alpine),Stockage et lakehouse,Base operationnelle (alerts/analysts/audit/mart/bi) et Airflow,fraudlens-postgres; fraudlens-airflow-postgres,En service,48 tables (17 public / 14 mart / 17 bi)
+Apache Parquet / PyArrow,pyarrow==17.0.0,Stockage et lakehouse,Format colonnaire Delta Lake et lecture Parquet CardHistory,lakehouse/; src/ingestion/producer.py,En service,pip list; AST imports
+Apache Spark / PySpark,pyspark==3.5.1,Traitement,Moteur distribue batch et Structured Streaming,src/streaming/spark_session.py; src/batch/run_batch.py,En service,fraudlens-scoring; fraudlens-cdc-job
+Spark SQL,3.5.1,Traitement,Controles Silver 100% et cube analytique cube_kpis,src/batch/run_batch.py; docs/mart_queries.sql,En service,check_batch (cube_kpis = 68 lignes)
+Pandas / NumPy,2.2.2 / 1.26.4,Traitement,Manipulation tabulaire et calcul de features locales,src/streaming/scoring_job.py; src/ui/,En service,requirements.txt; pip list
+Great Expectations,0.18.19,Qualite,Suite d'expectations JSON silver_expectations.json avant Silver,src/streaming/gx_suites/silver_expectations.json; quality_validator.py,En service,tests/test_silver_quality_and_security.py
+XGBoost,2.1.1,ML et MLOps,Modele champion unique en production (@production v3 13 variables),src/models/train.py; src/streaming/scoring_job.py,En service,MLflow @production v3; GET /health/ready
+TreeSHAP,2.1.1 (pred_contribs=True),ML et MLOps,Explication locale exacte des alertes et du Banc d'essai,src/alerts/explain.py; src/streaming/scoring_job.py,En service,tests/test_explain_and_reset.py
+Spark MLlib,3.5.1 (pyspark.ml),ML et MLOps,Entrainement distribue GBTClassifier et LogisticRegression,src/models/train_mllib.py; src/models/compare.py,Developpement ou tests,mlflow.db (gbt_mllib/logreg_mllib); test_mllib.py
+scikit-learn,1.5.2,ML et MLOps,Modeles comparatifs (LogReg/HistGBT/IForest/PCA) et metriques,src/models/train.py; src/models/pca_analysis.py,Developpement ou tests,mlflow.db; tests/test_evaluation.py
+PyTorch,2.5.1+cpu,ML et MLOps,Reseau de neurones FraudMLP pour l'etude comparative,src/models/train_ann.py,Developpement ou tests,mlflow.db (ann); tests/test_ann.py
+MLflow,2.16.0 (sqlite:///mlflow.db),ML et MLOps,Suivi des 49 runs et registre du modele @production v3,mlflow.db; mlruns/; src/models/select_production.py,En service,GET /health/ready; doctor.ps1
+Evidently,0.7.23,ML et MLOps,Detection de derive des donnees et rapports HTML,src/monitoring/drift_report.py; requirements-monitoring.txt,En service,tests/test_drift.py; drift_reports PG
+Apache Airflow,Conteneur fraudlens-airflow,Orchestration,Orchestration quotidienne du pipeline batch Lambda (12 taches),dags/fraudlens_batch.py; docker/airflow/Dockerfile,En service,airflow dags list-import-errors (0 erreur)
+FastAPI / Uvicorn,0.165.2 / 0.55.0,Services applicatifs,Microservices REST metier (8000) et Auth separe (8001),src/api/app.py; src/auth/app.py,En service,GET :8000/health/ready; :8001/health/ready
+Pydantic,2.9.2,Services applicatifs,Validation stricte des schemas Kafka et requetes HTTP,src/ingestion/schemas.py; src/api/app.py; src/auth/app.py,En service,tests/test_schemas.py; tests/test_api.py
+psycopg / psycopg_pool,3.3.9 / 3.3.4,Services applicatifs,Driver PostgreSQL et pool de connexions transactionnel,src/common/db.py; src/alerts/service.py,En service,tests/test_security_and_perf.py
+PyJWT / scrypt,2.15.1 / stdlib,Services applicatifs,Jetons JWT courte duree revocables et hachage lent,src/auth/app.py; src/alerts/service.py,En service,tests/test_auth_service.py
+Streamlit / Altair,1.60.0 / 4.2.2,Interface et BI,Interface web claire (8 pages Analyste / 12 Admin) et graphes,src/ui/app.py; src/ui/pages/; src/ui/charts.py,En service,http://127.0.0.1:8501 (200); tests/test_ui.py
+Grafana,11.3.0 (grafana/grafana:11.3.0),Interface et BI,Supervision temps reel du pipeline (6 panneaux SQL),fraudlens-grafana; docker/grafana/dashboards/fraudlens_pipeline.json,En service,http://127.0.0.1:3000/api/health (200)
+Power BI Desktop Kit,DAX / JSON / schema bi,Interface et BI,Kit complet pret a connecter sur le schema bi (.pbix absent),docs/powerbi/; src/mart/export_bi.py; migration 021,Prepare, non teste,docs/powerbi/guide_construction.md
+Matplotlib,3.9.2,Interface et BI,Generation statique des figures PNG du rapport et soutenance,src/models/benchmark_study.py; docs/figures/,Developpement ou tests,docs/figures/SOURCES.md
+HMAC-SHA256 / Roles PG,stdlib hmac / PG 16,Securite et gouvernance,Pseudonymisation Silver, effacement RGPD et 7 roles PG minimaux,src/streaming/pseudonymization.py; src/governance/; migrations 016..021,En service,tests/test_db_roles.py; tests/test_governance.py
+Catalogue leger,Python + PostgreSQL,Securite et gouvernance,Inventaire automatise Delta/PostgreSQL avec classification PII,src/governance/catalog.py; docs/catalog.md,En service,catalog_tables / catalog_columns
+Docker / Docker Compose,29.10.1 / v5.8.1,Deploiement et qualite,Conteneurisation modulaire (8 profils / 15 definitions de services),docker-compose.yml; docker-compose.tunnel.yml; docker/*/Dockerfile,En service,docker compose ps (12 conteneurs actifs)
+Caddy / Cloudflare Tunnel,2.8-alpine / latest,Deploiement et qualite,Reverse proxy :8888 et exposition HTTPS temporaire sans ports internes,docker/caddy/Caddyfile.tunnel; scripts/tunnel.ps1,En service,https://*.trycloudflare.com (200 / WS 101)
+Git / GitHub,2.56.1.windows.2,Deploiement et qualite,Gestion de versions et depot achrafelattaoui/FraudLens,.git/; .gitignore,En service,git rev-parse --show-toplevel
+pytest / ruff / pip-audit,8.3.3 / 0.17.7 / 2.10.1,Deploiement et qualite,157 tests automatises, lint statique et audit CVE,tests/; scripts/check_repo.py,Developpement ou tests,scripts/check_repo.ps1 ([OK GLOBAL])
+PowerShell,5.1,Deploiement et qualite,Scripts d'exploitation (start/stop/doctor/demo/tunnel),scripts/*.ps1,En service,scripts/doctor.ps1 ([OK GLOBAL])
+Environnement hote,Windows + WSL2 / Java 17.0.21.1 / Python 3.11.9 / winutils,Environnement,Execution locale Spark/Hadoop et Docker Desktop,JAVA_HOME; HADOOP_HOME=C:\hadoop\bin\winutils.exe,En service,scripts/doctor.ps1
+Apache Superset,-,Interface et BI,Remplace par Streamlit + Grafana + kit Power BI,Non deploye,Prevu, absent du depot,docs/conformite_cahier.md
+OpenMetadata,-,Securite et gouvernance,Remplace par catalogue leger PostgreSQL/Markdown,Non deploye,Prevu, absent du depot,docs/conformite_cahier.md
+2FA TOTP,-,Securite et gouvernance,Authentification a deux facteurs prevue en perspective,Non implemente,Prevu, absent du depot,docs/securite.md

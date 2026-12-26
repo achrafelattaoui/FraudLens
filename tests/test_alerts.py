@@ -182,3 +182,51 @@ def test_invalid_transitions_refused_without_logging(migrated_conn):
     # Seuls les 3 événements valides existent pour cette alerte
     hist = service.get_history(migrated_conn, a_id)
     assert len(hist) == 3
+
+
+def test_analyst_activity_and_history_isolation(migrated_conn):
+    """Vérifie stats/me, history/me, délai réel et isolation stricte entre deux analystes."""
+    alerts = [
+        {
+            "transaction_id": 9001 + i,
+            "customer_pseudo_id": "a" * 64,
+            "type": "TRANSFER",
+            "amount": 15000.0 + i * 1000.0,
+            "score": 0.91,
+            "decision": service.DECISION_BLOCK,
+            "model_version": "3",
+            "settings_version": 2,
+        }
+        for i in range(4)
+    ]
+    service.insert_alerts(migrated_conn, alerts, source="streaming")
+    rows = service.list_alerts(migrated_conn, status="nouvelle", limit=20)
+    ids = [r["alert_id"] for r in rows if int(r["transaction_id"]) in {9001, 9002, 9003, 9004}]
+    assert len(ids) == 4
+
+    # Analyste A : 2 confirmées (avec délai réel) + 1 en_cours (exclue du taux de confirmation)
+    for aid in ids[:2]:
+        service.take_alert(migrated_conn, aid, "analyste_a", source="console")
+        service.confirm_alert(migrated_conn, aid, comment="fraude avérée", source="console")
+    service.take_alert(migrated_conn, ids[2], "analyste_a", source="console")
+
+    # Analyste B : 1 rejetée
+    service.take_alert(migrated_conn, ids[3], "analyste_b", source="console")
+    service.reject_alert(migrated_conn, ids[3], comment="faux positif", source="console")
+
+    stats_a = service.get_stats_for_analyst(migrated_conn, "analyste_a")
+    assert stats_a["confirmees"] == 2
+    assert stats_a["rejetees"] == 0
+    assert stats_a["en_cours"] == 1
+    assert stats_a["avg_handling_seconds"] is not None
+
+    events_a = service.list_events_for_analyst(migrated_conn, "analyste_a")
+    assert len(events_a) > 0
+    assert all(ev["analyst"] == "analyste_a" for ev in events_a)
+    dec_a = [ev for ev in events_a if ev["new_status"] in ("confirmée", "rejetée")]
+    assert len(dec_a) == 2
+    assert all(ev["amount"] is not None and ev["risk_decision"] == "bloquer simulé" for ev in dec_a)
+
+    events_b = service.list_events_for_analyst(migrated_conn, "analyste_b")
+    assert all(ev["analyst"] == "analyste_b" for ev in events_b)
+    assert len([ev for ev in events_b if ev["new_status"] == "rejetée"]) == 1

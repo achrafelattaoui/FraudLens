@@ -1173,6 +1173,7 @@ def update_user_admin(
     actor_admin_login: str = "admin",
     active: Optional[bool] = None,
     role: Optional[str] = None,
+    display_name: Optional[str] = None,
     reset_password: Optional[str] = None,
     max_admins: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -1195,6 +1196,12 @@ def update_user_admin(
             if target_row is None:
                 raise AlertNotFoundError("Utilisateur introuvable.")
 
+            if display_name is not None:
+                clean_name = str(display_name).strip()[:120] or None
+                cur.execute(
+                    "UPDATE analysts SET display_name = %s WHERE analyst_id = %s;",
+                    (clean_name, int(target_analyst_id)),
+                )
             if reset_password is not None:
                 validate_password_policy(reset_password, login=target_row["login"])
 
@@ -1228,6 +1235,12 @@ def update_user_admin(
                     "UPDATE analysts SET role = %s WHERE analyst_id = %s;",
                     (role, int(target_analyst_id)),
                 )
+            if display_name is not None:
+                clean_name = str(display_name).strip()[:120] or None
+                cur.execute(
+                    "UPDATE analysts SET display_name = %s WHERE analyst_id = %s;",
+                    (clean_name, int(target_analyst_id)),
+                )
             if reset_password is not None:
                 cur.execute(
                     """
@@ -1255,7 +1268,8 @@ def delete_user_admin(
     actor_admin_id: int,
     actor_admin_login: str,
 ) -> Dict[str, Any]:
-    """Supprime un compte hors dernier admin et hors auto-suppression (bloqué si référencé par des escalades)."""
+    """Supprime un compte hors dernier admin et hors auto-suppression (désactive si référencé par des traces d'audit)."""
+    import psycopg
     if int(target_analyst_id) == int(actor_admin_id):
         raise AdminProtectionError("Impossible de supprimer son propre compte administrateur.")
     with conn.transaction():
@@ -1267,6 +1281,10 @@ def delete_user_admin(
             target_row = cur.fetchone()
             if target_row is None:
                 raise AlertNotFoundError("Utilisateur introuvable.")
+            if bool(target_row["active"]) or str(target_row["status"] or "") == "active":
+                raise AdminProtectionError(
+                    "Impossible de supprimer un compte actif. Désactivez-le d'abord."
+                )
             cur.execute(
                 "SELECT analyst_id FROM analysts WHERE role = 'admin' AND active = TRUE AND status = 'active' FOR UPDATE;"
             )
@@ -1275,15 +1293,39 @@ def delete_user_admin(
                 raise AdminProtectionError(
                     "Impossible de désactiver, rétrograder ou supprimer le dernier administrateur actif."
                 )
-            _record_governance_event_cur(
-                cur,
-                event_type="admin_delete",
-                actor=actor_admin_login,
-                affected_counts={"analyst_id": int(target_analyst_id)},
-                details=f"Suppression compte user:{int(target_analyst_id)}.",
-            )
-            cur.execute("DELETE FROM analysts WHERE analyst_id = %s;", (int(target_analyst_id),))
-    return {"deleted_analyst_id": int(target_analyst_id)}
+            cur.execute("SAVEPOINT sp_del_user;")
+            try:
+                cur.execute("DELETE FROM analysts WHERE analyst_id = %s;", (int(target_analyst_id),))
+                cur.execute("RELEASE SAVEPOINT sp_del_user;")
+                _record_governance_event_cur(
+                    cur,
+                    event_type="admin_delete",
+                    actor=actor_admin_login,
+                    affected_counts={"analyst_id": int(target_analyst_id)},
+                    details=f"Suppression compte user:{int(target_analyst_id)}.",
+                )
+                return {"deleted_analyst_id": int(target_analyst_id), "mode": "deleted"}
+            except psycopg.errors.ForeignKeyViolation:
+                cur.execute("ROLLBACK TO SAVEPOINT sp_del_user;")
+                cur.execute(
+                    """
+                    UPDATE analysts
+                    SET active = FALSE,
+                        status = 'rejected',
+                        login = %s,
+                        display_name = 'Compte supprimé'
+                    WHERE analyst_id = %s;
+                    """,
+                    (f"supprime_{int(target_analyst_id)}", int(target_analyst_id)),
+                )
+                _record_governance_event_cur(
+                    cur,
+                    event_type="admin_update",
+                    actor=actor_admin_login,
+                    affected_counts={"analyst_id": int(target_analyst_id)},
+                    details=f"Suppression logique compte user:{int(target_analyst_id)} (traces d'audit conservées).",
+                )
+                return {"deleted_analyst_id": int(target_analyst_id), "mode": "archived"}
 
 
 def reset_admin_password_cli(
@@ -1642,14 +1684,46 @@ def list_events_for_analyst(conn, analyst_login: str, limit: int = 200, offset: 
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT e.event_id, e.alert_id, e.old_status, e.new_status, e.analyst, e.source, e.created_at
+            SELECT
+                e.event_id,
+                e.alert_id,
+                e.old_status,
+                e.new_status,
+                e.analyst,
+                e.source,
+                e.created_at,
+                a.amount,
+                a.type AS tx_type,
+                a.decision AS risk_decision,
+                a.score,
+                a.verdict_at,
+                t.taken_at,
+                CASE
+                    WHEN a.verdict_at IS NOT NULL AND t.taken_at IS NOT NULL
+                         AND e.new_status IN (%s, %s)
+                    THEN ROUND((EXTRACT(EPOCH FROM (a.verdict_at - t.taken_at)) / 60.0)::numeric, 2)
+                    ELSE NULL
+                END AS handling_minutes
             FROM alert_events e
             JOIN alerts a ON a.alert_id = e.alert_id
-            WHERE e.analyst = %s OR a.analyst = %s
+            LEFT JOIN (
+                SELECT alert_id, MIN(created_at) AS taken_at
+                FROM alert_events
+                WHERE new_status = %s
+                GROUP BY alert_id
+            ) t ON t.alert_id = a.alert_id
+            WHERE e.analyst = %s
             ORDER BY e.created_at DESC, e.event_id DESC
             LIMIT %s OFFSET %s;
             """,
-            (analyst_login, analyst_login, int(limit), max(0, int(offset))),
+            (
+                STATUS_CONFIRMED,
+                STATUS_REJECTED,
+                STATUS_IN_PROGRESS,
+                analyst_login,
+                int(limit),
+                max(0, int(offset)),
+            ),
         )
         return [dict(r) for r in cur.fetchall()]
 

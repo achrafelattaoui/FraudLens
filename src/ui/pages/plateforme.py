@@ -7,14 +7,12 @@ from typing import Any, Callable, Dict, Optional
 import pandas as pd
 import streamlit as st
 
-from src.ui.charts import render_precision_recall_chart
 from src.ui.client import ensure_admin_role
 from src.ui.pages.common import render_section_selector
 from src.ui.theme import empty_state, render_key_value_cards, render_service_cards
 
 PLATFORM_SECTIONS = [
     "État du système",
-    "Modèle et dérive",
     "Sécurité et journaux",
     "Catalogue des données",
     "Gouvernance RGPD",
@@ -22,7 +20,9 @@ PLATFORM_SECTIONS = [
 
 
 def _render_system_section(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
-    data = call_api_fn("GET", "/admin/system-status")
+    with st.spinner("Chargement de l'état du système et du modèle…"):
+        data = call_api_fn("GET", "/admin/system-status")
+        info = call_api_fn("GET", "/model/info")
     if not data:
         return
     st.subheader("Micro-services")
@@ -35,6 +35,15 @@ def _render_system_section(*, call_api_fn: Callable[..., Optional[Dict[str, Any]
         ("Disque libre", f"{float(disk.get('free_gb') or 0.0):.2f} Go", f"Total : {float(disk.get('total_gb') or 0.0):.1f} Go"),
     ])
 
+    if info:
+        m = info.get("metrics") or {}
+        st.subheader("Modèle en production (lecture seule)")
+        render_key_value_cards([
+            ("Algorithme", f"{info.get('algo', 'xgboost')} (@{info.get('model_alias', 'production')} v{info.get('model_version', '—')})", f"{info.get('features_count', 13)} variables"),
+            ("PR-AUC Val / Test", f"{float(m.get('val_pr_auc') or 0.0):.4f} / {float(m.get('test_pr_auc') or 0.0):.4f}", "Modèle unique verrouillé"),
+            ("Seuils actifs", f"{float(info.get('low_threshold') or 0.0):.6f} / {float(info.get('high_threshold') or 0.0):.6f}", f"v{info.get('settings_version', '—')}"),
+        ])
+
     links = data.get("links") or {}
     l1, l2 = st.columns(2)
     if links.get("grafana_url"):
@@ -46,34 +55,6 @@ def _render_system_section(*, call_api_fn: Callable[..., Optional[Dict[str, Any]
     if runs:
         st.subheader("Dernières exécutions batch / DAG")
         st.dataframe(pd.DataFrame(runs), use_container_width=True, hide_index=True)
-
-
-def _render_model_drift_section(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
-    info = call_api_fn("GET", "/model/info")
-    drift_data = call_api_fn("GET", "/admin/drift")
-    perf_data = call_api_fn("GET", "/admin/performance")
-
-    if info:
-        m = info.get("metrics") or {}
-        st.subheader("Modèle en production (lecture seule)")
-        render_key_value_cards([
-            ("Algorithme", f"{info.get('algo', 'xgboost')} (@{info.get('model_alias', 'production')} v{info.get('model_version', '—')})", f"{info.get('features_count', 13)} variables"),
-            ("PR-AUC Val / Test", f"{float(m.get('val_pr_auc') or 0.0):.4f} / {float(m.get('test_pr_auc') or 0.0):.4f}", "Modèle unique verrouillé"),
-            ("Seuils actifs", f"{float(info.get('low_threshold') or 0.0):.6f} / {float(info.get('high_threshold') or 0.0):.6f}", f"v{info.get('settings_version', '—')}"),
-        ])
-
-    reports = (drift_data or {}).get("reports") or []
-    st.subheader("Rapports de dérive (Evidently)")
-    if reports:
-        st.dataframe(pd.DataFrame(reports), use_container_width=True, hide_index=True)
-    else:
-        empty_state("Aucun rapport de dérive", "Exécutez le rapport de dérive Evidently.")
-
-    perf_rows = (perf_data or {}).get("performance") or []
-    if perf_rows:
-        with st.container(border=True):
-            st.subheader("Évolution Précision / Rappel (étiquettes simulées)")
-            render_precision_recall_chart(pd.DataFrame(perf_rows))
 
 
 def _render_security_section(
@@ -177,8 +158,6 @@ def render_admin_platform_page(
     section = render_section_selector(PLATFORM_SECTIONS, session_key="admin_platform_section")
     if section == "État du système":
         _render_system_section(call_api_fn=call_api_fn)
-    elif section == "Modèle et dérive":
-        _render_model_drift_section(call_api_fn=call_api_fn)
     elif section == "Sécurité et journaux":
         _render_security_section(call_api_fn=call_api_fn, call_auth_fn=call_auth_fn)
     elif section == "Catalogue des données":
@@ -194,19 +173,8 @@ def render_admin_system_status_page(*, call_api_fn: Callable[..., Optional[Dict[
         st.error(msg)
         return
     st.header("État du système")
-    st.caption("Supervision technique des micro-services, du stockage et des tâches batch.")
+    st.caption("Supervision technique des micro-services, du modèle en production, du stockage et des tâches batch.")
     _render_system_section(call_api_fn=call_api_fn)
-
-
-def render_admin_model_drift_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
-    """Page Modèle et dérive (Administrateur)."""
-    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
-    if not ok:
-        st.error(msg)
-        return
-    st.header("Modèle et dérive")
-    st.caption("Suivi en lecture seule du modèle en production et de la dérive Evidently.")
-    _render_model_drift_section(call_api_fn=call_api_fn)
 
 
 def render_admin_security_page(

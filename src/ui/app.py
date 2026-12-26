@@ -42,17 +42,14 @@ from src.ui.pages.fraudes import (
     render_admin_all_alerts_page,
     render_admin_escalations_page,
     render_admin_frauds_page,
-    render_admin_thresholds_page,
     render_analyst_alerts_page,
     render_analyst_escalations_page,
     render_analyst_frauds_page,
-    render_analyst_history_page,
 )
 from src.ui.pages.pilotage import render_admin_pilotage_page
 from src.ui.pages.plateforme import (
     render_admin_catalog_page,
     render_admin_governance_page,
-    render_admin_model_drift_page,
     render_admin_platform_page,
     render_admin_security_page,
     render_admin_system_status_page,
@@ -92,10 +89,66 @@ st.set_page_config(
 inject_theme(authenticated=_is_authenticated)
 
 
+def _sync_session_cookie(token: Optional[str]) -> None:
+    """Synchronise le jeton JWT dans un cookie navigateur (SameSite=Lax) pour survivre au rafraîchissement F5."""
+    try:
+        import json as _json
+        import streamlit.components.v1 as components
+
+        if token:
+            js_tok = _json.dumps(str(token))
+            components.html(
+                f"<script>try{{window.parent.document.cookie='fraudlens_jwt='+encodeURIComponent({js_tok})+'; path=/; SameSite=Lax';}}catch(e){{}}</script>",
+                height=0,
+            )
+        else:
+            components.html(
+                "<script>try{window.parent.document.cookie='fraudlens_jwt=; path=/; max-age=0; SameSite=Lax';if(window.parent.location.pathname!=='/'){window.parent.history.replaceState(null,'','/');}}catch(e){}</script>",
+                height=0,
+            )
+    except Exception:
+        pass
+
+
+def _restore_session_from_cookie() -> bool:
+    """Restaure la session depuis le cookie navigateur via /auth/me si la session Streamlit est vide."""
+    if st.session_state.get("auth_token") and st.session_state.get("auth_user"):
+        return False
+    if st.session_state.get("_skip_cookie_restore"):
+        return False
+    try:
+        cookies = getattr(st.context, "cookies", None) or {}
+        cookie_tok = cookies.get("fraudlens_jwt")
+    except Exception:
+        cookie_tok = None
+    if not cookie_tok:
+        return False
+    try:
+        me = ui_client.api_request(
+            "GET",
+            "/auth/me",
+            token=str(cookie_tok),
+            base_url=ui_client.get_auth_base_url(),
+        )
+        if isinstance(me, dict) and me.get("login") and me.get("role"):
+            st.session_state["auth_token"] = str(cookie_tok)
+            st.session_state["auth_user"] = me
+            st.session_state["_cookie_synced_tok"] = str(cookie_tok)
+            return True
+    except (ApiSessionExpiredError, ApiPermissionDeniedError):
+        st.session_state["_pending_clear_cookie"] = True
+    except Exception:
+        pass
+    return False
+
+
 def _clear_session(message: Optional[str] = None) -> None:
     st.session_state.pop("auth_token", None)
     st.session_state.pop("auth_user", None)
     st.session_state.pop("last_temp_admin_pw", None)
+    st.session_state.pop("_cookie_synced_tok", None)
+    st.session_state["_pending_clear_cookie"] = True
+    st.session_state["_skip_cookie_restore"] = True
     if message:
         st.session_state["auth_notice"] = message
 
@@ -1817,10 +1870,6 @@ def nav_analyst_mes_signalements() -> None:
     render_analyst_escalations_page(call_api_fn=_call_api)
 
 
-def nav_analyst_mon_historique() -> None:
-    render_analyst_history_page(call_api_fn=_call_api)
-
-
 def nav_analyst_explorer_transactions() -> None:
     render_explore_transactions_page(role="analyst", call_api_fn=_call_api)
 
@@ -1854,20 +1903,12 @@ def nav_admin_etat_systeme() -> None:
     render_admin_system_status_page(call_api_fn=_call_api)
 
 
-def nav_admin_modele_derive() -> None:
-    render_admin_model_drift_page(call_api_fn=_call_api)
-
-
 def nav_admin_fraudes_signalees() -> None:
     render_admin_escalations_page(call_api_fn=_call_api)
 
 
 def nav_admin_toutes_alertes() -> None:
     render_admin_all_alerts_page(call_api_fn=_call_api, call_auth_fn=_call_auth)
-
-
-def nav_admin_seuils_operationnels() -> None:
-    render_admin_thresholds_page(call_api_fn=_call_api, reauth_box_fn=_render_reauth_box)
 
 
 def nav_admin_explorer_transactions() -> None:
@@ -1879,7 +1920,7 @@ def nav_admin_tendances_fraude() -> None:
 
 
 def nav_admin_gestion_donnees() -> None:
-    render_admin_data_management_page()
+    render_admin_data_management_page(call_api_fn=_call_api)
 
 
 def nav_admin_utilisateurs() -> None:
@@ -1939,13 +1980,58 @@ def nav_admin_plateforme() -> None:
     render_admin_platform_page(call_api_fn=_call_api, call_auth_fn=_call_auth, reauth_box_fn=_render_reauth_box)
 
 
+_ALL_URL_PATHS = (
+    "pilotage",
+    "etat-systeme",
+    "fraudes-signalees",
+    "toutes-les-alertes",
+    "admin-explorer-transactions",
+    "admin-gestion-donnees",
+    "utilisateurs",
+    "demandes-inscription",
+    "activite-equipe",
+    "securite-journaux",
+    "catalogue-donnees",
+    "admin-mon-compte",
+    "mes-alertes",
+    "mes-signalements",
+    "explorer-transactions",
+    "tendances-fraude",
+    "comprendre-modele",
+    "banc-dessai",
+    "mon-activite",
+    "mon-compte",
+)
+
+
 def main() -> None:
     global _ADMIN_PLATFORM_PAGE
+    if _restore_session_from_cookie():
+        st.rerun()
+
+    clear_cookie_now = bool(st.session_state.pop("_pending_clear_cookie", False))
+    if clear_cookie_now:
+        _sync_session_cookie(None)
+
     token = st.session_state.get("auth_token")
     user = st.session_state.get("auth_user")
     if not token or not user or user.get("must_change_password"):
-        _render_auth_gate()
+        # Enregistre les routes connues en mode masqué pour éviter "Page not found" lors d'un F5 sur une sous-URL.
+        # La page par défaut n'utilise pas url_path="connexion" afin de rester sur "/" et éviter un 404 à la reconnexion.
+        login_default = st.Page(_render_auth_gate, title="Connexion à FraudLens", default=True)
+        login_pages = [login_default] + [
+            st.Page(_render_auth_gate, title="Connexion à FraudLens", url_path=p) for p in _ALL_URL_PATHS
+        ]
+        nav_login = st.navigation(login_pages, position="hidden")
+        if clear_cookie_now and not user:
+            st.switch_page(login_default)
+        nav_login.run()
         return
+
+    st.session_state.pop("_skip_cookie_restore", None)
+    if st.session_state.get("_cookie_synced_tok") != token:
+        _sync_session_cookie(str(token))
+        st.session_state["_cookie_synced_tok"] = str(token)
 
     render_top_bar(user, call_auth_fn=_call_auth, logout_fn=_logout_and_clear)
 
@@ -1959,16 +2045,13 @@ def main() -> None:
             "SUPERVISION": [
                 home_page,
                 _ADMIN_PLATFORM_PAGE,
-                st.Page(nav_admin_modele_derive, title="Modèle et dérive", url_path="modele-derive", icon=":material/monitoring:"),
             ],
             "FRAUDE": [
                 st.Page(nav_admin_fraudes_signalees, title=esc_title, url_path="fraudes-signalees", icon=":material/notification_important:"),
                 st.Page(nav_admin_toutes_alertes, title="Toutes les alertes", url_path="toutes-les-alertes", icon=":material/list_alt:"),
-                st.Page(nav_admin_seuils_operationnels, title="Seuils opérationnels", url_path="seuils-operationnels", icon=":material/tune:"),
             ],
             "TRANSACTIONS": [
                 st.Page(nav_admin_explorer_transactions, title="Explorer les transactions", url_path="admin-explorer-transactions", icon=":material/search:"),
-                st.Page(nav_admin_tendances_fraude, title="Tendances de fraude", url_path="admin-tendances-fraude", icon=":material/trending_up:"),
                 st.Page(nav_admin_gestion_donnees, title="Gestion des données", url_path="admin-gestion-donnees", icon=":material/database:"),
             ],
             "ÉQUIPE": [
@@ -1979,7 +2062,6 @@ def main() -> None:
             "GOUVERNANCE": [
                 st.Page(nav_admin_securite_journaux, title="Sécurité et journaux", url_path="securite-journaux", icon=":material/shield:"),
                 st.Page(nav_admin_catalogue_donnees, title="Catalogue des données", url_path="catalogue-donnees", icon=":material/menu_book:"),
-                st.Page(nav_admin_conformite_rgpd, title="Conformité RGPD", url_path="conformite-rgpd", icon=":material/policy:"),
             ],
             "MON ESPACE": [
                 st.Page(nav_admin_mon_compte, title="Mon compte", url_path="admin-mon-compte", icon=":material/person:"),
@@ -1991,7 +2073,6 @@ def main() -> None:
             "FRAUDE": [
                 home_page,
                 st.Page(nav_analyst_mes_signalements, title="Mes signalements", url_path="mes-signalements", icon=":material/flag:"),
-                st.Page(nav_analyst_mon_historique, title="Mon historique", url_path="mon-historique", icon=":material/history:"),
             ],
             "TRANSACTIONS": [
                 st.Page(nav_analyst_explorer_transactions, title="Explorer les transactions", url_path="explorer-transactions", icon=":material/search:"),

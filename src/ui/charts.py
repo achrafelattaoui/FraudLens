@@ -15,17 +15,22 @@ import streamlit as st
 from src.ui.theme import COLORS
 
 
-def _apply_light_style(chart: alt.Chart, *, height: int = 300) -> alt.Chart:
+def _apply_light_style(chart: alt.Chart, *, height: int = 380) -> alt.Chart:
     """Applique la charte visuelle claire FraudLens à un graphique Altair."""
     return (
-        chart.properties(height=height)
+        chart.properties(
+            height=height,
+            padding={"top": 12, "bottom": 12, "left": 12, "right": 36},
+        )
         .configure_view(strokeWidth=0, fill=COLORS["surface"])
         .configure_axis(
             labelColor=COLORS["text_secondary"],
             titleColor=COLORS["text"],
-            labelFontSize=12,
-            titleFontSize=12,
+            labelFontSize=13,
+            titleFontSize=13,
             titleFontWeight="bold",
+            titlePadding=12,
+            labelPadding=8,
             gridColor="#E5E7EB",
             gridDash=[3, 3],
             domainColor="#CBD5E1",
@@ -35,7 +40,9 @@ def _apply_light_style(chart: alt.Chart, *, height: int = 300) -> alt.Chart:
             orient="top",
             titleColor=COLORS["text"],
             labelColor=COLORS["text"],
-            labelFontSize=12,
+            labelFontSize=13,
+            titleFontSize=13,
+            symbolSize=120,
             symbolType="circle",
         )
     )
@@ -71,24 +78,31 @@ def render_fraud_rate_by_type_chart(df: pd.DataFrame) -> None:
         range=[COLORS["risk_block"], COLORS["accent"]],
     )
 
+    max_pct = float(data["taux_pct"].max()) if not data.empty else 0.0
+    x_encoding = (
+        alt.X("taux_pct:Q", title="Taux de fraude (%)", scale=alt.Scale(domain=[0, max_pct * 1.18]))
+        if max_pct > 0
+        else alt.X("taux_pct:Q", title="Taux de fraude (%)")
+    )
+
     base = alt.Chart(data).encode(
         y=alt.Y("type:N", sort="-x", title="Type d'opération"),
-        x=alt.X("taux_pct:Q", title="Taux de fraude (%)"),
+        x=x_encoding,
     )
-    bars = base.mark_bar(cornerRadiusEnd=6, size=28).encode(
+    bars = base.mark_bar(cornerRadiusEnd=6, size=36).encode(
         color=alt.Color("niveau:N", scale=color_scale, legend=None),
         tooltip=tooltip_fields,
     )
     labels = base.mark_text(
         align="left",
         baseline="middle",
-        dx=6,
-        fontSize=12,
+        dx=8,
+        fontSize=13,
         fontWeight="bold",
         color=COLORS["text"],
     ).encode(text="label_pct:N")
 
-    chart = _apply_light_style(bars + labels, height=max(220, 48 * len(data)))
+    chart = _apply_light_style(bars + labels, height=max(340, 62 * len(data)))
     st.altair_chart(chart, use_container_width=True)
 
 
@@ -110,7 +124,7 @@ def render_shap_importance_chart(shap_rows: List[Dict[str, Any]]) -> None:
         y=alt.Y("feature:N", sort="-x", title="Variable du modèle"),
         x=alt.X("mean_abs_shap:Q", title="Contribution moyenne absolue (|SHAP|)"),
     )
-    bars = base.mark_bar(cornerRadiusEnd=6, size=22, color=COLORS["accent"]).encode(
+    bars = base.mark_bar(cornerRadiusEnd=6, size=24, color=COLORS["accent"]).encode(
         tooltip=[
             alt.Tooltip("feature:N", title="Variable"),
             alt.Tooltip("mean_abs_shap:Q", title="Importance |SHAP|", format=".5f"),
@@ -119,13 +133,13 @@ def render_shap_importance_chart(shap_rows: List[Dict[str, Any]]) -> None:
     labels = base.mark_text(
         align="left",
         baseline="middle",
-        dx=6,
-        fontSize=11,
+        dx=8,
+        fontSize=12,
         fontWeight="bold",
         color=COLORS["text"],
     ).encode(text="val_label:N")
 
-    chart = _apply_light_style(bars + labels, height=max(260, 30 * len(data)))
+    chart = _apply_light_style(bars + labels, height=max(380, 34 * len(data)))
     st.altair_chart(chart, use_container_width=True)
 
 
@@ -153,7 +167,7 @@ def render_precision_recall_chart(perf_df: pd.DataFrame) -> None:
 
     chart = (
         alt.Chart(melted)
-        .mark_line(point=alt.OverlayMarkDef(filled=True, size=65), strokeWidth=2.5)
+        .mark_line(point=alt.OverlayMarkDef(filled=True, size=85), strokeWidth=3)
         .encode(
             x=alt.X("day_index:Q", title="Jour simulé"),
             y=alt.Y("Score:Q", title="Score", scale=alt.Scale(domain=[0, 1.05]), axis=alt.Axis(format="%")),
@@ -165,7 +179,7 @@ def render_precision_recall_chart(perf_df: pd.DataFrame) -> None:
             ],
         )
     )
-    st.altair_chart(_apply_light_style(chart, height=300), use_container_width=True)
+    st.altair_chart(_apply_light_style(chart, height=380), use_container_width=True)
 
 
 def render_alerts_by_day_chart(by_day_rows: List[Dict[str, Any]]) -> None:
@@ -195,7 +209,7 @@ def render_alerts_by_day_chart(by_day_rows: List[Dict[str, Any]]) -> None:
 
     chart = (
         alt.Chart(data)
-        .mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, size=34)
+        .mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, size=42)
         .encode(
             x=alt.X("day:N", title="Date", axis=alt.Axis(labelAngle=0)),
             y=alt.Y("count:Q", title="Nombre d'alertes"),
@@ -207,7 +221,7 @@ def render_alerts_by_day_chart(by_day_rows: List[Dict[str, Any]]) -> None:
             ],
         )
     )
-    st.altair_chart(_apply_light_style(chart, height=280), use_container_width=True)
+    st.altair_chart(_apply_light_style(chart, height=360), use_container_width=True)
 
 
 def render_escalation_funnel_chart(funnel_rows: List[Dict[str, Any]]) -> None:
@@ -234,7 +248,7 @@ def render_escalation_funnel_chart(funnel_rows: List[Dict[str, Any]]) -> None:
         y=alt.Y("etape:N", sort=order, title="Étape"),
         x=alt.X("count:Q", title="Nombre de signalements"),
     )
-    bars = base.mark_bar(cornerRadiusEnd=6, size=32).encode(
+    bars = base.mark_bar(cornerRadiusEnd=6, size=36).encode(
         color=alt.Color("etape:N", scale=color_scale, legend=None),
         tooltip=[
             alt.Tooltip("etape:N", title="Étape"),
@@ -244,13 +258,13 @@ def render_escalation_funnel_chart(funnel_rows: List[Dict[str, Any]]) -> None:
     labels = base.mark_text(
         align="left",
         baseline="middle",
-        dx=6,
-        fontSize=12,
+        dx=8,
+        fontSize=13,
         fontWeight="bold",
         color=COLORS["text"],
     ).encode(text="count:Q")
 
-    st.altair_chart(_apply_light_style(bars + labels, height=240), use_container_width=True)
+    st.altair_chart(_apply_light_style(bars + labels, height=max(300, 72 * len(data))), use_container_width=True)
 
 
 def render_analyst_workload_chart(workload_rows: List[Dict[str, Any]]) -> None:
@@ -290,7 +304,7 @@ def render_analyst_workload_chart(workload_rows: List[Dict[str, Any]]) -> None:
 
     chart = (
         alt.Chart(df_l)
-        .mark_bar(cornerRadiusEnd=5, size=24)
+        .mark_bar(cornerRadiusEnd=5, size=28)
         .encode(
             y=alt.Y("analyst:N", sort="-x", title="Analyste"),
             x=alt.X("nb:Q", title="Alertes traitées"),
@@ -303,4 +317,4 @@ def render_analyst_workload_chart(workload_rows: List[Dict[str, Any]]) -> None:
             ],
         )
     )
-    st.altair_chart(_apply_light_style(chart, height=max(200, 38 * len(raw))), use_container_width=True)
+    st.altair_chart(_apply_light_style(chart, height=max(320, 52 * len(raw))), use_container_width=True)

@@ -16,7 +16,7 @@ from src.ui.charts import (
 from src.ui.client import BANC_ESSAI_SCENARIOS, ensure_admin_role, ensure_analyst_role
 from src.ui.metrics import format_int, format_um, fraud_rate_pct
 from src.ui.pages.common import render_section_selector
-from src.ui.theme import empty_state, factor_bars, render_key_value_cards, risk_badge
+from src.ui.theme import empty_state, render_key_value_cards, risk_badge
 
 TRANSACTION_SECTIONS = [
     "Explorer",
@@ -116,7 +116,7 @@ def _render_trends_section(role: str, call_api_fn: Callable[..., Optional[Dict[s
     nb_frauds = int(gt.get("nb_frauds", 0) or 0)
     total_amount = float(gt.get("total_amount", 0.0) or 0.0)
 
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3, k4 = st.columns([1, 0.8, 1, 1.8])
     k1.metric("Transactions", format_int(nb_tx))
     k2.metric("Fraudes", format_int(nb_frauds))
     k3.metric("Taux de fraude", f"{fraud_rate_pct(nb_frauds, nb_tx):.4f} %")
@@ -125,15 +125,15 @@ def _render_trends_section(role: str, call_api_fn: Callable[..., Optional[Dict[s
     f_type = pd.DataFrame(bi.get("fraud_by_type") or [])
     perf = pd.DataFrame(bi.get("model_performance") or [])
 
-    c1, c2 = st.columns(2)
-    with c1:
-        with st.container(border=True):
-            st.subheader("Taux de fraude par type d'opération")
-            render_fraud_rate_by_type_chart(f_type)
-    with c2:
-        with st.container(border=True):
-            st.subheader("Évolution Précision / Rappel par jour")
-            render_precision_recall_chart(perf)
+    with st.container(border=True):
+        st.subheader("Taux de fraude par type d'opération")
+        st.caption("Comparaison de la proportion de transactions frauduleuses selon le type d'opération.")
+        render_fraud_rate_by_type_chart(f_type)
+
+    with st.container(border=True):
+        st.subheader("Évolution Précision / Rappel par jour")
+        st.caption("Suivi journalier de la précision et du rappel du modèle sur les données simulées.")
+        render_precision_recall_chart(perf)
 
     if not f_type.empty:
         st.download_button(
@@ -146,6 +146,41 @@ def _render_trends_section(role: str, call_api_fn: Callable[..., Optional[Dict[s
     pbi_url = os.getenv("POWERBI_EMBED_URL", "").strip()
     if pbi_url:
         st.link_button("Ouvrir le rapport Power BI", pbi_url)
+
+
+_FEATURE_LABELS_FR: Dict[str, str] = {
+    "amount": "Montant de la transaction",
+    "oldbalanceOrg": "Ancien solde émetteur",
+    "newbalanceOrig": "Nouveau solde émetteur",
+    "oldbalanceDest": "Ancien solde destinataire",
+    "newbalanceDest": "Nouveau solde destinataire",
+    "orig_balance_error": "Écart de solde émetteur",
+    "dest_balance_error": "Écart de solde destinataire",
+    "orig_emptied": "Compte émetteur vidé",
+    "dest_unchanged": "Solde destinataire inchangé",
+    "amount_over_oldbalanceOrg": "Ratio montant / solde émetteur",
+    "is_transfer_or_cashout": "Type à risque (TRANSFER / CASH_OUT)",
+    "hour_of_day": "Heure simulée (0–23h)",
+    "type_code": "Code type d'opération",
+}
+
+
+def _format_feature_value(feat_name: str, val: Any) -> str:
+    if feat_name in {"orig_emptied", "dest_unchanged", "is_transfer_or_cashout"}:
+        try:
+            return "Oui" if float(val) >= 0.5 else "Non"
+        except (TypeError, ValueError):
+            return str(val)
+    if feat_name in {"amount", "oldbalanceOrg", "newbalanceOrig", "oldbalanceDest", "newbalanceDest", "orig_balance_error", "dest_balance_error"}:
+        try:
+            return format_um(float(val), decimals=2)
+        except (TypeError, ValueError):
+            return str(val)
+    try:
+        num = float(val)
+        return f"{num:.2f}" if abs(num - round(num)) > 1e-6 else str(int(round(num)))
+    except (TypeError, ValueError):
+        return str(val)
 
 
 def _render_tester_section(role: str, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
@@ -188,15 +223,55 @@ def _render_tester_section(role: str, call_api_fn: Callable[..., Optional[Dict[s
             },
         )
         if res:
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Score fraude", f"{float(res['score']):.6f}")
-            c2.metric("Décision", res["decision"])
-            c3.metric("Modèle", f"{res['model_alias']} v{res['model_version']}")
-            if res.get("explanation_text"):
-                st.info(res["explanation_text"])
-            top_feats = (res.get("explanation") or {}).get("top_features") or []
-            if top_feats:
-                factor_bars(top_feats)
+            score = float(res.get("score") or 0.0)
+            decision = str(res.get("decision") or "laisser passer")
+            dec_low = decision.lower()
+
+            with st.container(border=True):
+                st.subheader("Résultat de la simulation")
+                if "bloquer" in dec_low:
+                    st.error("🚨 Risque élevé — Transaction recommandée pour blocage (simulé).")
+                elif "vérifier" in dec_low or "verifier" in dec_low:
+                    st.warning("⚠️ Risque modéré — Transaction à vérifier par un analyste.")
+                else:
+                    st.success("✅ Risque faible — Transaction jugée normale (laisser passer).")
+
+                st.progress(
+                    min(max(score, 0.0), 1.0),
+                    text=f"Probabilité de fraude estimée : {score * 100:.2f} % (score brut : {score:.6f})",
+                )
+
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Probabilité de fraude", f"{score * 100:.2f} %", delta=f"score {score:.6f}", delta_color="off")
+                with c2:
+                    st.caption("Décision recommandée")
+                    risk_badge(decision)
+                c3.metric("Modèle utilisé", f"{res['model_alias']} v{res['model_version']}", delta="simulation sans écriture", delta_color="off")
+
+                if res.get("explanation_text"):
+                    st.info(res["explanation_text"])
+
+                top_feats = (res.get("explanation") or {}).get("top_features") or []
+                if top_feats:
+                    st.markdown("**Principaux facteurs ayant influencé la décision**")
+                    rows = []
+                    for item in top_feats:
+                        fname = str(item.get("feature") or "")
+                        shap_val = float(item.get("shap_value") or 0.0)
+                        impact_txt = (
+                            f"🔴 Augmente le risque (+{shap_val:.2f})"
+                            if shap_val > 0
+                            else f"🟢 Réduit le risque ({shap_val:.2f})"
+                        )
+                        rows.append(
+                            {
+                                "Critère analysé": _FEATURE_LABELS_FR.get(fname, fname),
+                                "Valeur observée": _format_feature_value(fname, item.get("value")),
+                                "Effet sur le score": impact_txt,
+                            }
+                        )
+                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                    st.caption("Ces valeurs représentent les contributions locales du modèle XGBoost, pas une preuve de fraude.")
 
 
 def _render_model_section(role: str, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
@@ -317,15 +392,63 @@ def render_test_bench_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]
     _render_tester_section("analyst", call_api_fn)
 
 
-def render_admin_data_management_page() -> None:
-    """Page Gestion des données (Administrateur) — page d'attente à venir."""
+def render_admin_data_management_page(
+    *,
+    call_api_fn: Optional[Callable[..., Optional[Dict[str, Any]]]] = None,
+) -> None:
+    """Page Gestion des données (Administrateur) — état réel des sources, couches Delta et batch."""
     ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
     if not ok:
         st.error(msg)
         return
     st.header("Gestion des données")
-    st.caption("Espace d'administration des sources et jeux de données de la plateforme.")
-    empty_state(
-        "Fonctionnalité à venir",
-        "La gestion avancée des sources et imports batch sera disponible dans une prochaine version.",
-    )
+    st.caption("État des sources de données, couches Delta Lake, tables PostgreSQL et imports batch.")
+
+    if call_api_fn is None:
+        empty_state(
+            "Sources configurées",
+            "PaySim (flux production Kafka / Delta Lake) et CardHistory-Fraud (benchmark technique isolé).",
+        )
+        return
+
+    with st.spinner("Chargement de l'inventaire des données…"):
+        bi = call_api_fn("GET", "/admin/bi/overview") or {}
+        cat = call_api_fn("GET", "/admin/catalog") or {}
+        sys_st = call_api_fn("GET", "/admin/system-status") or {}
+
+    gt = bi.get("global_totals") or {}
+    ss = bi.get("sample_stats") or {}
+    k1, k2, k3 = st.columns([1, 1, 1.5])
+    k1.metric("Transactions PaySim (Gold)", format_int(gt.get("nb_transactions", 0)))
+    k2.metric("Échantillon Mart (PG)", format_int(ss.get("fact_sample_count", 0)))
+    k3.metric("Clients pseudonymisés", format_int(ss.get("dim_customer_count", 0)))
+
+    with st.container(border=True):
+        st.subheader("Sources de données actives")
+        sources_df = pd.DataFrame(
+            [
+                {
+                    "Source": "PaySim (production)",
+                    "Topic Kafka": "transactions_live",
+                    "Destination Delta": "lakehouse/gold/scores",
+                    "Rôle": "Détection temps réel XGBoost v3 + alertes PostgreSQL",
+                },
+                {
+                    "Source": "CardHistory-Fraud (benchmark)",
+                    "Topic Kafka": "transactions_bench_cardhistory",
+                    "Destination Delta": "lakehouse/benchmarks/cardhistory_scores",
+                    "Rôle": "Tests de charge techniques isolés (--benchmark-mode)",
+                },
+            ]
+        )
+        st.dataframe(sources_df, use_container_width=True, hide_index=True)
+
+    datasets = cat.get("datasets") or []
+    if datasets:
+        st.subheader("Jeux de données (Delta Lake & PostgreSQL)")
+        st.dataframe(pd.DataFrame(datasets), use_container_width=True, hide_index=True)
+
+    runs = sys_st.get("latest_batch_runs") or []
+    if runs:
+        st.subheader("Dernières exécutions batch / DAG")
+        st.dataframe(pd.DataFrame(runs), use_container_width=True, hide_index=True)

@@ -125,7 +125,8 @@ div[data-testid="stMetric"] {
 }
 
 div[data-testid="stMetricLabel"],
-div[data-testid="stMetricLabel"] p {
+div[data-testid="stMetricLabel"] p,
+div[data-testid="stMetricLabel"] * {
     color: var(--fl-text-secondary) !important;
     font-size: 0.85rem !important;
     font-weight: 600 !important;
@@ -135,10 +136,12 @@ div[data-testid="stMetricLabel"] p {
 }
 
 div[data-testid="stMetricValue"],
-div[data-testid="stMetricValue"] > div {
+div[data-testid="stMetricValue"] > div,
+div[data-testid="stMetricValue"] * {
     color: var(--fl-text) !important;
-    font-size: 1.35rem !important;
+    font-size: 1.25rem !important;
     font-weight: 700 !important;
+    line-height: 1.25 !important;
     white-space: normal !important;
     overflow: visible !important;
     text-overflow: clip !important;

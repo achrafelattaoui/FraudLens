@@ -757,18 +757,27 @@ def create_app(
 
     @app.get("/admin/performance")
     def admin_model_performance_route(admin: Dict[str, Any] = Depends(require_admin), conn=Depends(get_db)):
-        perf_path = os.getenv("MODEL_PERFORMANCE_DELTA_PATH", "lakehouse/gold/model_performance")
         rows: List[Dict[str, Any]] = []
-        if os.path.exists(perf_path):
-            try:
-                from delta.tables import DeltaTable
-                from src.streaming.spark_session import get_spark
-                spark = get_spark(app_name="FraudLens-API-Perf")
-                if DeltaTable.isDeltaTable(spark, perf_path):
-                    pdf = spark.read.format("delta").load(perf_path).orderBy("day_index").toPandas()
-                    rows = pdf.to_dict(orient="records")
-            except Exception:
-                rows = []
+        schema_name = os.getenv("POSTGRES_BI_SCHEMA", "mart")
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SELECT * FROM {schema_name}.model_performance ORDER BY day_index;")
+                rows = [dict(r) for r in cur.fetchall()]
+        except Exception:
+            rows = []
+
+        if not rows:
+            perf_path = os.getenv("MODEL_PERFORMANCE_DELTA_PATH", "lakehouse/gold/model_performance")
+            if os.path.exists(perf_path):
+                try:
+                    from delta.tables import DeltaTable
+                    from src.streaming.spark_session import get_spark
+                    spark = get_spark(app_name="FraudLens-API-Perf")
+                    if DeltaTable.isDeltaTable(spark, perf_path):
+                        pdf = spark.read.format("delta").load(perf_path).orderBy("day_index").toPandas()
+                        rows = pdf.to_dict(orient="records")
+                except Exception:
+                    rows = []
         _safe_log(conn, analyst_id=admin["analyst_id"], action="read_model_performance", resource="admin:performance", result="autorisé")
         return {
             "performance": rows,
@@ -1113,8 +1122,10 @@ def create_app(
                     else:
                         from mlflow.tracking import MlflowClient
 
+                        tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
                         client_ml = MlflowClient(
-                            tracking_uri=os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
+                            tracking_uri=tracking_uri,
+                            registry_uri=tracking_uri,
                         )
                         mv = client_ml.get_model_version_by_alias(
                             os.getenv("MLFLOW_MODEL_NAME", "fraudlens-detector"),

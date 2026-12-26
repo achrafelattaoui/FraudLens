@@ -96,13 +96,6 @@ def render_top_bar(
     status_label, status_help = dot_map.get(overall, dot_map["down"])
 
     c_spacer, c_status, c_user = st.columns([6, 2.2, 1.8], vertical_alignment="center")
-    with c_spacer:
-        if ui_client.probe_demo_status() and not st.session_state.get("demo_banner_dismissed", False):
-            b_msg, b_close = st.columns([5, 1], vertical_alignment="center")
-            b_msg.info("Environnement de démonstration actif (comptes fictifs uniquement).", icon=":material/science:")
-            if b_close.button("Masquer", key="dismiss_demo_banner_btn"):
-                st.session_state["demo_banner_dismissed"] = True
-                st.rerun()
     with c_status:
         st.caption(status_label, help=status_help)
     with c_user:

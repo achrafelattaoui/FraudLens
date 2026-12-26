@@ -327,17 +327,18 @@ def render_admin_frauds_page(
     else:
         reauth_box_fn("settings")
         current = call_api_fn("GET", "/admin/settings")
-        if current:
+        active_cfg = (current or {}).get("active_settings") or (current or {})
+        if active_cfg:
             c1, c2, c3 = st.columns(3)
-            c1.metric("Version active", f"v{current['version']}")
-            c2.metric("Seuil bas (vérifier)", f"{float(current['low_threshold']):.6f}")
-            c3.metric("Seuil haut (bloquer)", f"{float(current['high_threshold']):.6f}")
+            c1.metric("Version active", f"v{active_cfg.get('version', '—')}")
+            c2.metric("Seuil bas (vérifier)", f"{float(active_cfg.get('low_threshold', 0.0004)):.6f}")
+            c3.metric("Seuil haut (bloquer)", f"{float(active_cfg.get('high_threshold', 0.8005)):.6f}")
 
         st.subheader("Simuler l'impact sur la capacité de l'équipe")
         with st.form("sim_thresh_form"):
             s1, s2 = st.columns(2)
-            low_s = s1.number_input("Seuil bas simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("low_threshold", 0.0004)), format="%.6f")
-            high_s = s2.number_input("Seuil haut simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("high_threshold", 0.8005)), format="%.6f")
+            low_s = s1.number_input("Seuil bas simulé", min_value=0.0001, max_value=0.9999, value=float(active_cfg.get("low_threshold", 0.0004)), format="%.6f")
+            high_s = s2.number_input("Seuil haut simulé", min_value=0.0001, max_value=0.9999, value=float(active_cfg.get("high_threshold", 0.8005)), format="%.6f")
             s3, s4 = st.columns(2)
             n_analysts = s3.number_input("Nombre d'analystes", min_value=1, value=2)
             cap_day = s4.number_input("Alertes / analyste / jour", min_value=1, value=30)
@@ -465,24 +466,6 @@ def render_analyst_escalations_page(*, call_api_fn: Callable[..., Optional[Dict[
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
 
-def render_analyst_history_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
-    """Page Mon historique (Analyste)."""
-    ok, msg = ensure_analyst_role(st.session_state.get("auth_user"))
-    if not ok:
-        st.error(msg)
-        return
-    st.header("Mon historique")
-    st.caption("Historique personnel de vos alertes confirmées ou rejetées.")
-    data = call_api_fn("GET", "/history/me")
-    if not data:
-        return
-    rows = data.get("history") or []
-    if not rows:
-        empty_state("Aucune décision terminée", "Votre historique personnel est vide.")
-        return
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-
-
 def render_admin_escalations_page(*, call_api_fn: Callable[..., Optional[Dict[str, Any]]]) -> None:
     """Page Fraudes signalées (Administrateur)."""
     ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
@@ -578,54 +561,3 @@ def render_admin_all_alerts_page(
                     if res:
                         st.success("Alerte réaffectée.")
                         st.rerun()
-
-
-def render_admin_thresholds_page(
-    *,
-    call_api_fn: Callable[..., Optional[Dict[str, Any]]],
-    reauth_box_fn: Callable[[str], None],
-) -> None:
-    """Page Seuils opérationnels (Administrateur)."""
-    ok, msg = ensure_admin_role(st.session_state.get("auth_user"))
-    if not ok:
-        st.error(msg)
-        return
-    st.header("Seuils opérationnels")
-    st.caption("Simulez l'impact des seuils sur la charge équipe et appliquez une nouvelle version.")
-    reauth_box_fn("settings")
-    current = call_api_fn("GET", "/admin/settings")
-    if current:
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Version active", f"v{current['version']}")
-        c2.metric("Seuil bas (vérifier)", f"{float(current['low_threshold']):.6f}")
-        c3.metric("Seuil haut (bloquer)", f"{float(current['high_threshold']):.6f}")
-    st.subheader("Simuler l'impact sur la capacité de l'équipe")
-    with st.form("sim_thresh_page_form"):
-        s1, s2 = st.columns(2)
-        low_s = s1.number_input("Seuil bas simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("low_threshold", 0.0004)), format="%.6f")
-        high_s = s2.number_input("Seuil haut simulé", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("high_threshold", 0.8005)), format="%.6f")
-        s3, s4 = st.columns(2)
-        n_analysts = s3.number_input("Nombre d'analystes", min_value=1, value=2)
-        cap_day = s4.number_input("Alertes / analyste / jour", min_value=1, value=30)
-        if st.form_submit_button("Simuler"):
-            sim = call_api_fn(
-                "POST",
-                "/admin/settings/simulate",
-                json_body={"low_threshold": low_s, "high_threshold": high_s, "analyst_count": int(n_analysts), "alerts_per_analyst_day": int(cap_day)},
-            )
-            if sim:
-                st.json(sim)
-    st.subheader("Appliquer de nouveaux seuils (réauthentification requise)")
-    with st.form("apply_thresh_page_form"):
-        a1, a2 = st.columns(2)
-        low_a = a1.number_input("Nouveau seuil bas", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("low_threshold", 0.0004)), format="%.6f")
-        high_a = a2.number_input("Nouveau seuil haut", min_value=0.0001, max_value=0.9999, value=float((current or {}).get("high_threshold", 0.8005)), format="%.6f")
-        reason = st.text_input("Motif de modification (obligatoire)")
-        if st.form_submit_button("Appliquer les seuils", type="primary"):
-            if not reason.strip():
-                st.error("Un motif est obligatoire.")
-            else:
-                res = call_api_fn("POST", "/admin/settings", json_body={"low_threshold": low_a, "high_threshold": high_a, "reason": reason})
-                if res:
-                    st.success(f"Seuils enregistrés (v{res['version']}).")
-                    st.rerun()

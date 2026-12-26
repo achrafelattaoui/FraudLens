@@ -74,6 +74,7 @@ class CreateAdminRequest(BaseModel):
 class UpdateUserRequest(BaseModel):
     active: Optional[bool] = None
     role: Optional[str] = Field(default=None, pattern="^(analyst|admin)$")
+    display_name: Optional[str] = Field(default=None, max_length=120)
     reset_password: Optional[str] = Field(default=None, min_length=12, max_length=128)
 
 
@@ -480,6 +481,7 @@ def create_auth_app(
                 actor_admin_login=admin["login"],
                 active=body.active,
                 role=body.role,
+                display_name=body.display_name,
                 reset_password=body.reset_password,
             )
         except service.AlertNotFoundError as exc:
@@ -500,7 +502,7 @@ def create_auth_app(
     @app.delete("/admin/users/{target_id}")
     def admin_delete_user_route(
         target_id: int,
-        admin: Dict[str, Any] = Depends(require_reauth),
+        admin: Dict[str, Any] = Depends(require_admin),
         conn=Depends(get_db),
     ):
         try:

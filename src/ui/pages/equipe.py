@@ -25,14 +25,20 @@ def _render_members_section(
     call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
     reauth_box_fn: Callable[[str], None],
 ) -> None:
+    del reauth_box_fn  # Gestion directe des analystes sans réauthentification
+    flash_msg = st.session_state.pop("users_flash_msg", None)
+    if flash_msg:
+        st.success(flash_msg)
+    warn_msg = st.session_state.pop("users_warn_msg", None)
+    if warn_msg:
+        st.warning(warn_msg)
+
     h_left, h_right = st.columns([3, 1], vertical_alignment="center")
     with h_left:
-        st.caption("Table unique des utilisateurs : créez un analyste, activez/désactivez ou réinitialisez un mot de passe.")
+        st.caption("Table unique des utilisateurs : créez un analyste, modifiez ses informations ou supprimez un compte.")
     with h_right:
         if st.button("➕ Ajouter un utilisateur", type="primary", use_container_width=True, key="btn_open_add_user"):
             st.session_state["show_add_user_panel"] = not st.session_state.get("show_add_user_panel", False)
-
-    reauth_box_fn("users")
 
     if st.session_state.get("show_add_user_panel"):
         with st.container(border=True):
@@ -63,12 +69,18 @@ def _render_members_section(
                 )
                 if res:
                     st.session_state["show_add_user_panel"] = False
-                    st.success(f"Analyste '{res['login']}' créé.")
+                    st.session_state["users_flash_msg"] = f"Analyste '{res['login']}' créé avec succès."
                     st.rerun()
 
     data = call_auth_fn("GET", "/admin/users")
     all_users = (data or {}).get("users") or []
-    users = [u for u in all_users if u.get("role") != "admin"]
+    users = [
+        u
+        for u in all_users
+        if u.get("role") != "admin"
+        and str(u.get("status") or "") != "rejected"
+        and not str(u.get("login") or "").startswith("supprime_")
+    ]
     if not users:
         empty_state("Aucun utilisateur", "Aucun compte analyste trouvé.")
         return
@@ -84,6 +96,7 @@ def _render_members_section(
 
         for u in users:
             uid = int(u["analyst_id"])
+            is_active_now = bool(u.get("active", True)) and str(u.get("status") or "active") == "active"
             row = st.columns([0.6, 1.8, 2.0, 1.2, 2.8], vertical_alignment="center")
             row[0].write(uid)
             row[1].markdown(f"`{u['login']}`")
@@ -93,56 +106,76 @@ def _render_members_section(
             with row[4]:
                 a1, a2 = st.columns(2)
                 if a1.button("Modifier", key=f"btn_edit_u_{uid}", use_container_width=True):
-                    st.session_state["editing_user_id"] = uid
-                    st.session_state.pop("deleting_user_id", None)
+                    st.session_state["editing_user_id"] = None if st.session_state.get("editing_user_id") == uid else uid
+                    st.session_state.pop("confirm_delete_uid", None)
+                    st.rerun()
                 if a2.button("Supprimer", key=f"btn_del_u_{uid}", use_container_width=True):
-                    st.session_state["deleting_user_id"] = uid
                     st.session_state.pop("editing_user_id", None)
-
-    edit_id = st.session_state.get("editing_user_id")
-    if edit_id is not None:
-        target = next((u for u in users if int(u["analyst_id"]) == int(edit_id)), None)
-        if target:
-            with st.container(border=True):
-                st.subheader(f"Modifier : `{target['login']}` (#{edit_id})")
-                with st.form(f"edit_row_form_{edit_id}"):
-                    active_opt = st.selectbox("Statut actif", ["inchangé", "activer", "désactiver"], key=f"edit_act_{edit_id}")
-                    reset_pw = st.text_input("Nouveau mot de passe (optionnel, 12 car. min.)", type="password", key=f"edit_pw_{edit_id}")
-                    s1, s2 = st.columns(2)
-                    save_edit = s1.form_submit_button("Enregistrer", type="primary", use_container_width=True)
-                    cancel_edit = s2.form_submit_button("Annuler", use_container_width=True)
-                if cancel_edit:
-                    st.session_state.pop("editing_user_id", None)
+                    if is_active_now:
+                        st.session_state["users_warn_msg"] = (
+                            f"Le compte '{u['login']}' est actif : désactivez-le d'abord via « Modifier » avant de le supprimer."
+                        )
+                    else:
+                        st.session_state["confirm_delete_uid"] = uid
                     st.rerun()
-                if save_edit:
-                    payload: Dict[str, Any] = {}
-                    if active_opt != "inchangé":
-                        payload["active"] = active_opt == "activer"
-                    if reset_pw:
-                        payload["reset_password"] = reset_pw
-                    if payload:
-                        res = call_auth_fn("PATCH", f"/admin/users/{edit_id}", json_body=payload)
+
+            if st.session_state.get("confirm_delete_uid") == uid:
+                with st.container(border=True):
+                    st.warning(f"Est-ce que vous êtes sûr de supprimer le compte `{u['login']}` ?")
+                    c_yes, c_no, _ = st.columns([1, 1, 2])
+                    if c_yes.button("Oui", type="primary", key=f"btn_del_yes_{uid}", use_container_width=True):
+                        res = call_auth_fn("DELETE", f"/admin/users/{uid}")
                         if res:
-                            st.session_state.pop("editing_user_id", None)
-                            st.success("Compte mis à jour.")
+                            st.session_state.pop("confirm_delete_uid", None)
+                            st.session_state["users_flash_msg"] = f"Compte '{u['login']}' supprimé avec succès."
                             st.rerun()
-
-    del_id = st.session_state.get("deleting_user_id")
-    if del_id is not None:
-        target_del = next((u for u in users if int(u["analyst_id"]) == int(del_id)), None)
-        if target_del:
-            with st.container(border=True):
-                st.warning(f"Confirmer la suppression définitive de `{target_del['login']}` (#{del_id}) ? (Réauthentification requise).")
-                d1, d2 = st.columns(2)
-                if d1.button("Confirmer la suppression", type="primary", key=f"confirm_del_{del_id}", use_container_width=True):
-                    res = call_auth_fn("DELETE", f"/admin/users/{del_id}")
-                    if res:
-                        st.session_state.pop("deleting_user_id", None)
-                        st.success("Compte supprimé.")
+                    if c_no.button("Non", key=f"btn_del_no_{uid}", use_container_width=True):
+                        st.session_state.pop("confirm_delete_uid", None)
                         st.rerun()
-                if d2.button("Annuler", key=f"cancel_del_{del_id}", use_container_width=True):
-                    st.session_state.pop("deleting_user_id", None)
-                    st.rerun()
+
+            if st.session_state.get("editing_user_id") == uid:
+                with st.container(border=True):
+                    st.markdown(f"**Modifier `{u['login']}`**")
+                    with st.form(f"edit_row_form_{uid}", border=False):
+                        e1, e2, e3 = st.columns([1.4, 1, 1.4])
+                        cur_name = str(u.get("display_name") or "")
+                        new_display = e1.text_input("Nom affiché", value=cur_name, key=f"edit_name_{uid}")
+                        is_active_now = bool(u.get("active", True))
+                        status_lbl = e2.selectbox(
+                            "Statut",
+                            ["Actif", "Désactivé"],
+                            index=0 if is_active_now else 1,
+                            key=f"edit_act_{uid}",
+                        )
+                        reset_pw = e3.text_input(
+                            "Nouveau mot de passe (optionnel)",
+                            type="password",
+                            placeholder="12 car. min.",
+                            key=f"edit_pw_{uid}",
+                        )
+                        s1, s2, _ = st.columns([1, 1, 2])
+                        save_edit = s1.form_submit_button("Enregistrer", type="primary", use_container_width=True)
+                        cancel_edit = s2.form_submit_button("Fermer", use_container_width=True)
+                    if cancel_edit:
+                        st.session_state.pop("editing_user_id", None)
+                        st.rerun()
+                    if save_edit:
+                        payload: Dict[str, Any] = {}
+                        if new_display.strip() != cur_name.strip():
+                            payload["display_name"] = new_display.strip()
+                        want_active = status_lbl == "Actif"
+                        if want_active != is_active_now:
+                            payload["active"] = want_active
+                        if reset_pw:
+                            payload["reset_password"] = reset_pw
+                        if not payload:
+                            st.info("Aucune modification détectée.")
+                        else:
+                            res = call_auth_fn("PATCH", f"/admin/users/{uid}", json_body=payload)
+                            if res:
+                                st.session_state.pop("editing_user_id", None)
+                                st.session_state["users_flash_msg"] = f"Utilisateur '{u['login']}' modifié avec succès."
+                                st.rerun()
 
 
 def _render_registrations_section(
@@ -150,12 +183,27 @@ def _render_registrations_section(
     call_auth_fn: Callable[..., Optional[Dict[str, Any]]],
     reauth_box_fn: Callable[[str], None],
 ) -> None:
+    reg_flash = st.session_state.pop("reg_flash_msg", None)
+    if reg_flash:
+        st.success(reg_flash)
+
     reauth_box_fn("registrations")
     status_filter = st.selectbox("Statut", ["pending", "rejected", "active", "all"], key="reg_status_filter")
     data = call_auth_fn("GET", "/admin/registrations", params={"status": status_filter})
     regs = (data or {}).get("registrations") or []
     if regs:
-        st.dataframe(pd.DataFrame(regs), use_container_width=True, hide_index=True)
+        clean_regs = [
+            {
+                "ID": r.get("analyst_id"),
+                "Identifiant": r.get("login"),
+                "Nom affiché": r.get("display_name") or "—",
+                "Statut": r.get("status"),
+                "Note": r.get("registration_note") or "—",
+                "Demandé le": str(r.get("requested_at") or "—").replace("T", " ")[:16],
+            }
+            for r in regs
+        ]
+        st.dataframe(pd.DataFrame(clean_regs), use_container_width=True, hide_index=True)
     else:
         empty_state("Aucune demande", "Aucune demande d'inscription pour ce filtre.")
 
@@ -174,11 +222,11 @@ def _render_registrations_section(
         with c_app:
             with st.container(border=True):
                 st.markdown("**Validation**")
-                st.caption("Active le compte avec le rôle strictement limité à `analyst`.")
-                if st.button("Approuver au rôle analyste", type="primary", use_container_width=True):
+                st.caption("Active le compte avec le rôle analyste (réauthentification ci-dessus requise).")
+                if st.button("Approuver et activer le compte", type="primary", use_container_width=True):
                     res = call_auth_fn("POST", f"/admin/registrations/{selected_id}/approve")
                     if res:
-                        st.success(f"Compte '{res['login']}' approuvé ({res['role']}).")
+                        st.session_state["reg_flash_msg"] = f"Compte '{res['login']}' approuvé et activé ({res['role']})."
                         st.rerun()
         with c_rej:
             with st.form("reject_reg_form"):
@@ -194,7 +242,7 @@ def _render_registrations_section(
                             json_body={"reason": rej_reason},
                         )
                         if res:
-                            st.success("Demande rejetée.")
+                            st.session_state["reg_flash_msg"] = "Demande rejetée."
                             st.rerun()
 
 

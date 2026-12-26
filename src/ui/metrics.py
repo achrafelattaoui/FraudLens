@@ -40,24 +40,45 @@ def avg_handling_minutes(alerts_or_rows: Iterable[Dict[str, Any]]) -> float:
     """Calcule le délai moyen de traitement en minutes à partir de created_at -> verdict_at."""
     durations = []
     for row in alerts_or_rows:
-        if "avg_handling_minutes" in row and row["avg_handling_minutes"] is not None:
-            durations.append(float(row["avg_handling_minutes"]))
-            continue
-        c_raw = row.get("created_at")
-        v_raw = row.get("verdict_at")
-        if not c_raw or not v_raw:
-            continue
-        try:
-            c_dt = datetime.fromisoformat(str(c_raw).replace("Z", "+00:00"))
-            v_dt = datetime.fromisoformat(str(v_raw).replace("Z", "+00:00"))
-            diff = (v_dt - c_dt).total_seconds() / 60.0
-            if diff >= 0:
-                durations.append(diff)
-        except Exception:
-            continue
+        for key in ("handling_minutes", "avg_handling_minutes"):
+            if key in row and row[key] is not None:
+                try:
+                    val = float(row[key])
+                    if val >= 0:
+                        durations.append(val)
+                        break
+                except (TypeError, ValueError):
+                    pass
+        else:
+            c_raw = row.get("taken_at") or row.get("created_at")
+            v_raw = row.get("verdict_at")
+            if not c_raw or not v_raw:
+                continue
+            try:
+                c_dt = datetime.fromisoformat(str(c_raw).replace("Z", "+00:00"))
+                v_dt = datetime.fromisoformat(str(v_raw).replace("Z", "+00:00"))
+                diff = (v_dt - c_dt).total_seconds() / 60.0
+                if diff >= 0:
+                    durations.append(diff)
+            except Exception:
+                continue
     if not durations:
         return 0.0
     return round(sum(durations) / len(durations), 1)
+
+
+def handling_minutes_from_stats(
+    stats: Optional[Dict[str, Any]],
+    rows: Iterable[Dict[str, Any]],
+) -> float:
+    """Retourne le délai moyen en minutes depuis `/stats/me` (`avg_handling_seconds`) ou les lignes."""
+    if stats and stats.get("avg_handling_seconds") is not None:
+        try:
+            sec = max(0.0, float(stats["avg_handling_seconds"]))
+            return round(sec / 60.0, 1)
+        except (TypeError, ValueError):
+            pass
+    return avg_handling_minutes(rows)
 
 
 def pending_alerts_count(alerts: Iterable[Dict[str, Any]]) -> int:

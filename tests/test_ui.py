@@ -21,7 +21,6 @@ def test_role_navigation_excludes_admin_pages_for_analyst():
     assert analyst_pages == [
         "analyst_mes_alertes",
         "analyst_mes_signalements",
-        "analyst_mon_historique",
         "analyst_explorer_transactions",
         "analyst_tendances_fraude",
         "analyst_comprendre_modele",
@@ -35,19 +34,15 @@ def test_role_navigation_excludes_admin_pages_for_analyst():
     assert admin_pages == [
         "admin_pilotage",
         "admin_etat_systeme",
-        "admin_modele_derive",
         "admin_fraudes_signalees",
         "admin_toutes_alertes",
-        "admin_seuils_operationnels",
         "admin_explorer_transactions",
-        "admin_tendances_fraude",
         "admin_gestion_donnees",
         "admin_utilisateurs",
         "admin_demandes_inscription",
         "admin_activite_equipe",
         "admin_securite_journaux",
         "admin_catalogue_donnees",
-        "admin_conformite_rgpd",
         "admin_mon_compte",
     ]
 
@@ -479,7 +474,6 @@ def test_complete_e2e_user_journey_and_rights_apptest(monkeypatch):
 
     for section_name, expected_text in [
         ("État du système", "Micro-services"),
-        ("Modèle et dérive", "Modèle en production"),
         ("Sécurité et journaux", "Sécurité"),
         ("Catalogue des données", "Catalogue des données"),
         ("Gouvernance RGPD", "Gouvernance RGPD"),
@@ -936,7 +930,6 @@ def test_new_navigation_badges_and_strict_rbac(monkeypatch):
     assert allowed_page_keys_for_role("analyst") == [
         "analyst_mes_alertes",
         "analyst_mes_signalements",
-        "analyst_mon_historique",
         "analyst_explorer_transactions",
         "analyst_tendances_fraude",
         "analyst_comprendre_modele",
@@ -947,19 +940,15 @@ def test_new_navigation_badges_and_strict_rbac(monkeypatch):
     assert allowed_page_keys_for_role("admin") == [
         "admin_pilotage",
         "admin_etat_systeme",
-        "admin_modele_derive",
         "admin_fraudes_signalees",
         "admin_toutes_alertes",
-        "admin_seuils_operationnels",
         "admin_explorer_transactions",
-        "admin_tendances_fraude",
         "admin_gestion_donnees",
         "admin_utilisateurs",
         "admin_demandes_inscription",
         "admin_activite_equipe",
         "admin_securite_journaux",
         "admin_catalogue_donnees",
-        "admin_conformite_rgpd",
         "admin_mon_compte",
     ]
 
@@ -1097,7 +1086,7 @@ def test_all_25_pages_render_and_rbac_strict(monkeypatch):
         if path == "/admin/escalations":
             return {"escalations": []}
         if path == "/admin/settings":
-            return {"version": 2, "low_threshold": 0.0004, "high_threshold": 0.8}
+            return {"active_settings": {"version": 2, "low_threshold": 0.0004, "high_threshold": 0.8}}
         if path == "/admin/users":
             return {"users": []}
         if path == "/admin/registrations":
@@ -1129,7 +1118,6 @@ def test_all_25_pages_render_and_rbac_strict(monkeypatch):
     analyst_fns = [
         ("nav_analyst_mes_alertes", "Mes alertes"),
         ("nav_analyst_mes_signalements", "Mes signalements"),
-        ("nav_analyst_mon_historique", "Mon historique"),
         ("nav_analyst_explorer_transactions", "Explorer les transactions"),
         ("nav_analyst_tendances_fraude", "Tendances de fraude"),
         ("nav_analyst_comprendre_modele", "Comprendre le modèle"),
@@ -1140,19 +1128,15 @@ def test_all_25_pages_render_and_rbac_strict(monkeypatch):
     admin_fns = [
         ("nav_admin_pilotage", "Pilotage"),
         ("nav_admin_etat_systeme", "État du système"),
-        ("nav_admin_modele_derive", "Modèle et dérive"),
         ("nav_admin_fraudes_signalees", "Fraudes signalées"),
         ("nav_admin_toutes_alertes", "Toutes les alertes"),
-        ("nav_admin_seuils_operationnels", "Seuils opérationnels"),
         ("nav_admin_explorer_transactions", "Explorer les transactions"),
-        ("nav_admin_tendances_fraude", "Tendances de fraude"),
         ("nav_admin_gestion_donnees", "Gestion des données"),
         ("nav_admin_utilisateurs", "Utilisateurs"),
         ("nav_admin_demandes_inscription", "Demandes d'inscription"),
         ("nav_admin_activite_equipe", "Activité de l'équipe"),
         ("nav_admin_securite_journaux", "Sécurité et journaux"),
         ("nav_admin_catalogue_donnees", "Catalogue des données"),
-        ("nav_admin_conformite_rgpd", "Conformité RGPD"),
         ("nav_admin_mon_compte", "Mon compte"),
     ]
 
@@ -1195,6 +1179,191 @@ def test_metrics_single_source_no_inline_recalculation():
         content = py_file.read_text(encoding="utf-8")
         for pat in forbidden_patterns:
             assert pat not in content, f"Recalcul interdit ({pat}) dans {py_file}"
+
+
+def test_mon_activite_metrics_and_recent_decisions(monkeypatch):
+    """Vérifie le calcul des KPIs, le délai moyen, les décisions récentes (/history/me) et les états vides sur Mon activité."""
+    from streamlit.testing.v1 import AppTest
+    from src.ui.metrics import avg_handling_minutes, confirmation_rate_pct, handling_minutes_from_stats
+
+    # Calculs purs : confirmation, en_cours exclu, timestamps nuls
+    assert confirmation_rate_pct(2, 0) == 100.0
+    assert confirmation_rate_pct(3, 1) == 75.0
+    assert confirmation_rate_pct(0, 0) == 0.0
+    assert avg_handling_minutes([{"created_at": None, "verdict_at": None}, {"created_at": "bad", "verdict_at": "bad"}]) == 0.0
+    assert handling_minutes_from_stats({"avg_handling_seconds": 150.0}, []) == 2.5
+    assert handling_minutes_from_stats({"avg_handling_seconds": None}, [{"handling_minutes": 4.2}]) == 4.2
+
+    monkeypatch.setattr("src.ui.client.probe_services_health", lambda: {"overall": "ok", "auth": {"ok": True}, "api": {"ok": True}})
+    monkeypatch.setattr("src.ui.client.probe_demo_status", lambda: False)
+
+    # Cas 1 : Analyste avec 2 alertes confirmées + 1 rejetée + 1 en_cours (non incluse dans traitées)
+    def _mock_with_decisions(method, path, **kwargs):
+        if path == "/stats/me":
+            return {"total": 4, "en_cours": 1, "confirmees": 2, "rejetees": 1, "escaladees": 1, "avg_handling_seconds": 270.0}
+        if path == "/history/me":
+            return {
+                "events": [
+                    {
+                        "event_id": 10,
+                        "alert_id": 42,
+                        "old_status": "en_cours",
+                        "new_status": "confirmée",
+                        "analyst": "omar.chraibi",
+                        "created_at": "2026-12-19T14:20:00+00:00",
+                        "verdict_at": "2026-12-19T14:25:00+00:00",
+                        "amount": 125000.0,
+                        "risk_decision": "bloquer simulé",
+                        "handling_minutes": 5.0,
+                    },
+                    {
+                        "event_id": 9,
+                        "alert_id": 41,
+                        "old_status": "en_cours",
+                        "new_status": "rejetée",
+                        "analyst": "omar.chraibi",
+                        "created_at": "2026-12-19T14:00:00+00:00",
+                        "verdict_at": "2026-12-19T14:04:00+00:00",
+                        "amount": 3200.0,
+                        "risk_decision": "vérifier",
+                        "handling_minutes": 4.0,
+                    },
+                    {
+                        "event_id": 8,
+                        "alert_id": 99,
+                        "old_status": "nouvelle",
+                        "new_status": "en_cours",
+                        "analyst": "omar.chraibi",
+                        "created_at": "2026-12-19T13:50:00+00:00",
+                    },
+                ],
+                "count": 3,
+            }
+        return {}
+
+    def _run_activity_page():
+        import streamlit as st
+        from src.ui import client as _c
+        from src.ui.pages.activite import render_analyst_activity_page
+
+        def _call(method, path, **kw):
+            return _c.api_request(method, path, **kw)
+
+        render_analyst_activity_page(call_api_fn=_call)
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_with_decisions)
+    at_page = AppTest.from_function(_run_activity_page, default_timeout=15)
+    at_page.session_state["auth_token"] = "tok-act"
+    at_page.session_state["auth_user"] = {"login": "omar.chraibi", "role": "analyst"}
+    at_page.run()
+    assert not at_page.exception
+    metric_vals = [m.value for m in at_page.metric]
+    assert "3" in metric_vals
+    assert "66.7 %" in metric_vals
+    assert "4.5 min" in metric_vals
+    assert len(at_page.dataframe) == 1
+    df_shown = at_page.dataframe[0].value
+    assert list(df_shown["Alerte"]) == ["#42", "#41"]
+    assert list(df_shown["Verdict"]) == ["Confirmée", "Rejetée"]
+
+    # Cas 2 : Analyste sans décision clôturée (en_cours uniquement) -> état vide explicite
+    monkeypatch.setattr(
+        "src.ui.client.api_request",
+        lambda m, p, **kw: {"total": 1, "en_cours": 1, "confirmees": 0, "rejetees": 0, "avg_handling_seconds": None}
+        if p == "/stats/me"
+        else {"events": [{"event_id": 1, "alert_id": 5, "new_status": "en_cours", "analyst": "salma.benjelloun"}]},
+    )
+    at_empty = AppTest.from_function(_run_activity_page, default_timeout=15)
+    at_empty.session_state["auth_token"] = "tok-empty"
+    at_empty.session_state["auth_user"] = {"login": "salma.benjelloun", "role": "analyst"}
+    at_empty.run()
+    assert not at_empty.exception
+    assert [m.value for m in at_empty.metric] == ["0", "0.0 %", "0.0 min"]
+    assert len(at_empty.dataframe) == 0
+
+    # Cas 3 : Erreur API (/stats/me retourne None) -> pas d'exception
+    monkeypatch.setattr("src.ui.client.api_request", lambda m, p, **kw: None)
+    at_err = AppTest.from_function(_run_activity_page, default_timeout=15)
+    at_err.session_state["auth_token"] = "tok-err"
+    at_err.session_state["auth_user"] = {"login": "salma.benjelloun", "role": "analyst"}
+    at_err.run()
+    assert not at_err.exception
+
+
+def test_reconnection_no_404_multiple_cycles(monkeypatch):
+    """Vérifie connexion -> déconnexion -> reconnexion répétées (y compris changement de rôle) sans 404."""
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr("src.ui.client.probe_services_health", lambda: {"overall": "ok", "auth": {"ok": True}, "api": {"ok": True}})
+    monkeypatch.setattr("src.ui.client.probe_demo_status", lambda: False)
+
+    def _mock_reconn(method, path, **kwargs):
+        if path == "/auth/login":
+            body = kwargs.get("json_body") or {}
+            role = body.get("actor_type", "analyst")
+            return {
+                "access_token": f"tok-{role}",
+                "user": {"analyst_id": 1 if role == "admin" else 2, "login": body.get("login"), "role": role, "must_change_password": False},
+            }
+        if path == "/auth/logout":
+            return {"revoked": True}
+        if path == "/auth/me":
+            return {"analyst_id": 2, "login": "youssef.elamrani", "role": "analyst", "must_change_password": False}
+        if path == "/alerts":
+            return {"alerts": [], "count": 0}
+        if path == "/admin/dashboard":
+            return {"totals": {}, "alerts_by_day_decision": [], "analyst_workload": []}
+        if path == "/admin/notifications":
+            return {"notifications": [], "unread_count": 0}
+        if path == "/admin/registrations":
+            return {"registrations": [], "count": 0}
+        if path == "/model/info":
+            return {"algo": "xgboost", "model_version": "3"}
+        return {}
+
+    monkeypatch.setattr("src.ui.client.api_request", _mock_reconn)
+
+    # Cycle 1 : connexion analyste -> déconnexion -> reconnexion admin -> déconnexion -> reconnexion analyste
+    at = AppTest.from_file("src/ui/app.py", default_timeout=15)
+    at.run()
+    assert not at.exception
+    assert any("Connexion" in t.value for t in at.title)
+
+    # Simule connexion analyste
+    at.session_state["auth_token"] = "tok-analyst"
+    at.session_state["auth_user"] = {"analyst_id": 2, "login": "youssef.elamrani", "role": "analyst", "must_change_password": False}
+    at.session_state["_reset_to_home"] = True
+    at.run()
+    assert not at.exception
+
+    # Simule déconnexion propre
+    at.session_state["auth_token"] = None
+    at.session_state["auth_user"] = None
+    at.session_state["_pending_clear_cookie"] = True
+    at.session_state["_skip_cookie_restore"] = True
+    at.run()
+    assert not at.exception
+    assert any("Connexion" in t.value for t in at.title)
+
+    # Reconnexion admin (changement de rôle) -> pas de 404
+    at.session_state["auth_token"] = "tok-admin"
+    at.session_state["auth_user"] = {"analyst_id": 1, "login": "achraf", "role": "admin", "must_change_password": False}
+    at.session_state["_reset_to_home"] = True
+    at.run()
+    assert not at.exception
+
+    # Déconnexion -> Reconnexion analyste -> pas de 404
+    at.session_state["auth_token"] = None
+    at.session_state["auth_user"] = None
+    at.session_state["_pending_clear_cookie"] = True
+    at.session_state["_skip_cookie_restore"] = True
+    at.run()
+    assert not at.exception
+    at.session_state["auth_token"] = "tok-analyst"
+    at.session_state["auth_user"] = {"analyst_id": 2, "login": "youssef.elamrani", "role": "analyst", "must_change_password": False}
+    at.session_state["_reset_to_home"] = True
+    at.run()
+    assert not at.exception
 
 
 
